@@ -28,6 +28,7 @@ import {
 } from './time'
 import { editPoints, eventEnd, eventsOnTrack, isGenerated, projectEnd, sourceLength, sourceTime } from './timeline'
 import { DEFAULT_FADE_CURVE, type FadeCurve, clampRate, formatRate } from './fades'
+import { MAX_EVENT_GAIN, formatLevel } from './volume'
 import { type PanCropKey, DEFAULT_PANCROP, framingZoom, normalizeAngle, turnState } from './pancrop'
 import { type TextContent, presetById, retimeWords } from './text'
 import { type ShapeContent, type ShapeKind, convertShape, shapeForFrame, shapePresetById, shapeStyle, turnShape } from './shapes'
@@ -1091,6 +1092,31 @@ export function setFadeCurve(eventIds: string[], side: 'in' | 'out', curve: Fade
   setStatus(`Fade ${side} curve: ${curve}`)
 }
 
+/** The level line of `kind` events among `eventIds` to `gain`, as one undo step; returns how many changed. */
+function setEventLevel(eventIds: string[], kind: TrackKind, gain: number, max: number): number {
+  const ids = new Set(eventIds)
+  const value = Math.min(max, Math.max(0, Number.isFinite(gain) ? gain : 1))
+  const targets = get().project.events.filter((e) => ids.has(e.id) && e.kind === kind)
+  if (targets.length === 0) return 0
+  const target = new Set(targets.map((e) => e.id))
+  commit((d) => {
+    for (const e of d.events) if (target.has(e.id)) e.gain = value
+  })
+  const what = kind === 'audio' ? 'Volume' : 'Opacity'
+  setStatus(`${what} ${formatLevel(kind, value).replace(/^opacity /, '')} on ${targets.length} event${targets.length === 1 ? '' : 's'}`)
+  return targets.length
+}
+
+/**
+ * Volume of audio events (their level line in the timeline): linear gain, 1 =
+ * as recorded, 0 = silent, at most +24 dB. Other events in `eventIds` are left
+ * alone. Returns how many events changed.
+ */
+export const setEventGain = (eventIds: string[], gain: number): number => setEventLevel(eventIds, 'audio', gain, MAX_EVENT_GAIN)
+
+/** Opacity of video events (clips, pictures, text, shapes): 1 = opaque, 0 = transparent. Returns how many changed. */
+export const setEventOpacity = (eventIds: string[], opacity: number): number => setEventLevel(eventIds, 'video', opacity, 1)
+
 /** Events whose speed can change: media with a duration (not stills or text). */
 export function canStretch(e: TimelineEvent): boolean {
   if (isGenerated(e)) return false
@@ -1403,6 +1429,10 @@ export function openPanCrop(eventId?: string): void {
     setStatus('Select a video event to open Event Pan/Crop')
     return
   }
+  // The window works at the cursor: from outside the event it starts at the
+  // event's first frame (its start keyframe), not at its last one.
+  const { cursor } = get()
+  if (cursor < event.start || cursor >= eventEnd(event)) setCursor(event.start)
   set({ dialog: { kind: 'panCrop', eventId: event.id } })
 }
 

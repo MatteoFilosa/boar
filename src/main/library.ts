@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, net, shell, type WebContents } from 'electron'
+import { app, BrowserWindow, clipboard, ClipboardItem, dialog, ipcMain, net, shell, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { createWriteStream, existsSync } from 'node:fs'
 import { chmod, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
@@ -300,6 +300,14 @@ export function registerLibraryIpc(): void {
       return path
     }
     return null
+  })
+  // Copy Snapshot: a PNG the page rendered goes on the system clipboard.
+  ipcMain.handle('clipboard:writeImage', async (_event, data: unknown) => {
+    const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    if (!(data instanceof Uint8Array) || data.byteLength > 512 * 1024 * 1024 || png.some((b, i) => data[i] !== b)) {
+      throw new Error('Not a PNG image')
+    }
+    await clipboard.write([new ClipboardItem({ 'image/png': new Blob([data], { type: 'image/png' }) })])
   })
   /**
    * A file dropped without a path on disk (an image dragged out of a web page)

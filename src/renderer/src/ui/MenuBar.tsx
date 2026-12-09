@@ -76,6 +76,8 @@ function useMenus(): Menu[] {
         { label: 'Import Media...', command: 'importMedia' },
         ...(options.linkDownloads ? [{ label: 'Download from Link...', command: 'youtube' } as Item] : []),
         { label: 'Render As...', command: 'render' },
+        { label: 'Save Snapshot to File...', command: 'saveSnapshot' },
+        { label: 'Copy Snapshot to Clipboard', command: 'copySnapshot' },
         'separator',
         { label: 'Properties...', command: 'properties' }
       ]

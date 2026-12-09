@@ -376,3 +376,64 @@ describe('Event Mask window', () => {
     expect(state().past).toHaveLength(past)
   })
 })
+
+describe('clip volume', () => {
+  beforeEach(() => {
+    load(
+      project(
+        [track('v'), track('a', 'audio')],
+        [clip('v1', 'v', 0, 4, { groupId: 'g' }), clip('a1', 'a', 0, 4, { groupId: 'g', kind: 'audio' }), clip('a2', 'a', 4, 4, { kind: 'audio' })]
+      )
+    )
+  })
+
+  test('sets the gain of audio events only, as one undo step', () => {
+    expect(A.setEventGain(['v1', 'a1', 'a2'], 0.5)).toBe(2)
+    expect(ev('a1').gain).toBe(0.5)
+    expect(ev('a2').gain).toBe(0.5)
+    // The picture's level is not the sound's volume.
+    expect(ev('v1').gain).toBe(1)
+    A.undo()
+    expect(ev('a1').gain).toBe(1)
+    expect(ev('a2').gain).toBe(1)
+  })
+
+  test('keeps the gain between silence and +24 dB', () => {
+    A.setEventGain(['a1'], -2)
+    expect(ev('a1').gain).toBe(0)
+    A.setEventGain(['a1'], 1000)
+    expect(ev('a1').gain).toBeCloseTo(Math.pow(10, 24 / 20))
+  })
+
+  test('nothing to change without an audio event', () => {
+    const past = state().past.length
+    expect(A.setEventGain(['v1'], 0.5)).toBe(0)
+    expect(state().past).toHaveLength(past)
+  })
+
+  test('the opacity of video events, between transparent and solid, leaves their sound alone', () => {
+    expect(A.setEventOpacity(['v1', 'a1'], 0.4)).toBe(1)
+    expect(ev('v1').gain).toBe(0.4)
+    expect(ev('a1').gain).toBe(1)
+    A.setEventOpacity(['v1'], 3)
+    expect(ev('v1').gain).toBe(1)
+    A.setEventOpacity(['v1'], -1)
+    expect(ev('v1').gain).toBe(0)
+    expect(A.setEventOpacity(['a1', 'a2'], 0.5)).toBe(0)
+  })
+})
+
+describe('Event Pan/Crop window', () => {
+  test('opening it with the cursor outside the event starts at its first frame', () => {
+    load(project([track('v')], [clip('a', 'v', 2, 4)]), { cursor: s(9) })
+    A.openPanCrop('a')
+    expect(state().dialog).toEqual({ kind: 'panCrop', eventId: 'a' })
+    expect(sec(state().cursor)).toBe(2)
+  })
+
+  test('the cursor stays where it is inside the event', () => {
+    load(project([track('v')], [clip('a', 'v', 2, 4)]), { cursor: s(3) })
+    A.openPanCrop('a')
+    expect(sec(state().cursor)).toBe(3)
+  })
+})

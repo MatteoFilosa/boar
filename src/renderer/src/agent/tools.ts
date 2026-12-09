@@ -35,6 +35,8 @@ import { transcribeMedia } from '../engine/transcribe'
 import { captionLanguage, captionTracks, downloadNeeded, translateCaptionTrack } from '../engine/translate'
 import { languageLabel } from '../core/translation'
 import { reverseEvents } from '../engine/reverse'
+import { copySnapshot, saveSnapshot } from '../engine/snapshot'
+import { dbToGain, formatGain, formatOpacity } from '../core/volume'
 import { importFiles, importPaths, kindOfName } from '../media/importer'
 import { coverFrame, placedFrame } from '../core/layouts'
 import type { PanCropKey, PanCropState } from '../core/pancrop'
@@ -191,6 +193,8 @@ function describeEvent(e: TimelineEvent, trackIndex: Map<string, number>): Recor
   if (e.rate !== 1) out.rate = Math.round(e.rate * 1000) / 1000
   if (e.fadeIn) out.fadeIn = sec(e.fadeIn)
   if (e.fadeOut) out.fadeOut = sec(e.fadeOut)
+  if (e.kind === 'audio' && e.gain !== 1) out.volume = formatGain(e.gain)
+  if (e.kind === 'video' && e.gain !== 1) out.opacity = formatOpacity(e.gain)
   if (e.fx.length) out.fx = e.fx.map((f) => f.type)
   if (e.transition) out.transitionIn = e.transition.type
   if (e.transitionOut) out.transitionOut = e.transitionOut.type
@@ -513,6 +517,26 @@ const TOOLS: Tool[] = [
       const width = Math.round(num(a, 'width', { min: 160, max: 1080, def: 480 }))
       const blob = await renderStill(get().project, time, width, get().options.autoCrossfade)
       return { content: [{ type: 'image', data: await blobToBase64(blob), mimeType: 'image/jpeg' }] }
+    }
+  },
+  {
+    name: 'save_snapshot',
+    title: 'Save a frame as a picture',
+    description:
+      'Saves the frame at a time (default: the cursor) as a PNG at the full project size, as rendered. Boar shows its save dialog and the user picks where the file goes: tell them to look at Boar. ' +
+      'With clipboard true the picture goes on the system clipboard instead (no dialog), ready to paste in another program.',
+    inputSchema: object({ time: S.num('Seconds (default: the cursor)'), clipboard: S.bool('Copy to the clipboard instead of saving a file') }),
+    run: async (a) => {
+      const time = a.time === undefined ? undefined : secondsToFlicks(num(a, 'time', { min: 0 }))
+      const { width: w, height: h } = get().project.settings
+      if (bool(a, 'clipboard', false)) {
+        await copySnapshot(time)
+        return `Copied the frame at ${sec(time ?? get().cursor)} s (${w}x${h}) to the clipboard`
+      }
+      const path = await saveSnapshot(time)
+      if (!path) throw new ToolError('The user closed the save dialog without choosing a file')
+      const { width, height } = get().project.settings
+      return `Saved the frame at ${sec(time ?? get().cursor)} s (${width}x${height}) to ${path}`
     }
   },
   {
@@ -1228,6 +1252,35 @@ const TOOLS: Tool[] = [
     description: 'Playback rate of clips (0.25-4): the same part of the media plays faster or slower, so the clip gets shorter or longer.',
     inputSchema: object({ event_ids: S.ids(), rate: S.num('Rate, e.g. 1.25 or 0.5') }, ['event_ids', 'rate']),
     run: (a) => `Speed set on ${A.setPlaybackRate(eventIds(a), num(a, 'rate', { min: 0.25, max: 4 }))} event(s)`
+  },
+  {
+    name: 'set_volume',
+    title: 'Clip volume',
+    description:
+      'Sets the volume of audio events (the volume line the user drags in the timeline): 0 = as recorded, -6 = half as loud, -60 = silent, up to +24. ' +
+      'For a video clip pass its grouped audio event (get_project lists them in the same group). Track volume and Audio FX are separate.',
+    inputSchema: object({ event_ids: S.ids('Audio events'), volume_db: S.num('dB: 0 = unchanged, negative = quieter') }, ['event_ids', 'volume_db']),
+    run: (a) => {
+      const ids = eventIds(a)
+      const db = num(a, 'volume_db', { min: -60, max: 24 })
+      const changed = A.setEventGain(ids, dbToGain(db))
+      if (changed === 0) throw new ToolError('None of these events is an audio event with sound (video clips have a grouped audio event)')
+      return `Volume ${formatGain(dbToGain(db))} on ${changed} audio event(s)`
+    }
+  },
+  {
+    name: 'set_opacity',
+    title: 'Clip opacity',
+    description:
+      'Sets the opacity of video events: clips, pictures, text and shapes (the opacity line the user drags in the timeline). 100 = solid, 50 = half see-through (what is on the tracks below shows through), 0 = invisible. Fades multiply it.',
+    inputSchema: object({ event_ids: S.ids('Video, picture, text or shape events'), opacity: S.num('Percent, 0-100') }, ['event_ids', 'opacity']),
+    run: (a) => {
+      const ids = eventIds(a)
+      const opacity = num(a, 'opacity', { min: 0, max: 100 }) / 100
+      const changed = A.setEventOpacity(ids, opacity)
+      if (changed === 0) throw new ToolError('None of these events is a video, picture, text or shape event (sound has set_volume)')
+      return `Opacity ${formatOpacity(opacity)} on ${changed} event(s)`
+    }
   },
   {
     name: 'set_fades',

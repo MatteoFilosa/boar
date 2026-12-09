@@ -238,9 +238,10 @@ function createWindow(project: string | null = null): void {
 // Render output files
 // The renderer may only write to files the user picked in a save dialog.
 
-/** Render As file types by extension: the save dialog's filter and the folder it opens in. */
-const RENDER_TYPES: Record<string, { name: string; folder: 'videos' | 'music' | 'pictures' }> = {
+/** Render As (and Save Snapshot) file types by extension: the save dialog's filter and the folder it opens in. */
+const RENDER_TYPES: Record<string, { name: string; folder: 'videos' | 'music' | 'pictures'; title?: string }> = {
   mp4: { name: 'MP4 video', folder: 'videos' },
+  png: { name: 'PNG image', folder: 'pictures', title: 'Save Snapshot' },
   gif: { name: 'Animated GIF', folder: 'pictures' },
   mp3: { name: 'MP3 audio', folder: 'music' },
   wav: { name: 'WAV audio', folder: 'music' },
@@ -260,7 +261,7 @@ function registerIpc(): void {
     const extension = extname(String(suggestedName)).slice(1).toLowerCase()
     const type = RENDER_TYPES[extension] ?? RENDER_TYPES.mp4
     const options = {
-      title: 'Render As',
+      title: type.title ?? 'Render As',
       defaultPath: join(app.getPath(type.folder), suggestedName),
       filters: [{ name: type.name, extensions: [RENDER_TYPES[extension] ? extension : 'mp4'] }]
     }

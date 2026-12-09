@@ -4,11 +4,12 @@ import * as A from '../core/actions'
 import { mediaById, useEditor } from '../core/store'
 import {
   type Ease,
-  type PanCropKey,
   type PanCropState,
+  editKeysAt,
   fitFrame,
   frameRect,
   framingZoom,
+  keysWithStart,
   panCropAt,
   sourceToOutput,
   upsertKey,
@@ -187,7 +188,9 @@ function PanCropWindow({
   const local = Math.min(Math.max(0, cursor - event.start), Math.max(0, event.length - frame))
   const srcTime = sourceTime(event, event.start + local)
   const state = panCropAt(event.panCrop, srcTime)
-  const keyHere = event.panCrop.find((k) => Math.abs(k.time - srcTime) < frame / 2)
+  // An event without keyframes shows one at its start: a change elsewhere animates from there.
+  const keys = keysWithStart(event.panCrop, event.offset)
+  const keyHere = keys.find((k) => Math.abs(k.time - srcTime) < frame / 2)
   const sw = media.width || 1
   const sh = media.height || 1
   // The window shows the picture stretched: the frame lies over it as a rectangle.
@@ -197,18 +200,12 @@ function PanCropWindow({
   const video = useSourceFrame(media, flicksToSeconds(srcTime), redraw)
 
   /**
-   * Writes a change at the cursor, creating a keyframe there when the event
-   * already animates. Changes with the same `coalesce` key in a row are one undo step.
+   * Writes a change at the cursor: to the keyframe there, else to a new one
+   * (the start of the event counts as a keyframe from the beginning). Changes
+   * with the same `coalesce` key in a row are one undo step.
    */
   const edit = (patch: Partial<PanCropState>, coalesce?: string): void => {
-    const keys = event.panCrop
-    const next = { ...state, ...patch }
-    let result: PanCropKey[]
-    if (keys.length === 0) result = [{ ...next, time: event.offset, ease: 'smooth' }]
-    else if (keys.length === 1 && !keyHere) result = [{ ...keys[0], ...patch }]
-    else if (keyHere) result = keys.map((k) => (k === keyHere ? { ...k, ...patch } : k))
-    else result = upsertKey(keys, { ...next, time: srcTime, ease: 'smooth' })
-    A.setPanCropKeys(event.id, result, coalesce)
+    A.setPanCropKeys(event.id, editKeysAt(event.panCrop, event.offset, srcTime, frame / 2, patch), coalesce)
   }
 
   // Arrow keys move the frame by one output pixel (Shift: ten) while this window
@@ -473,7 +470,7 @@ function PanCropWindow({
                 onChange={(e) =>
                   A.setPanCropKeys(
                     event.id,
-                    event.panCrop.map((k) => (k === keyHere ? { ...k, ease: e.target.value as Ease } : k))
+                    keys.map((k) => (k === keyHere ? { ...k, ease: e.target.value as Ease } : k))
                   )
                 }
               >
@@ -484,8 +481,8 @@ function PanCropWindow({
             </label>
           ) : (
             <p className="dim pc-hint">
-              No keyframe here. To animate, add one with <b>+◇</b> under the picture at each moment and change the framing:
-              Boar moves between them.
+              No keyframe here: changing the framing adds one at the cursor (or add it with <b>+◇</b>), and Boar moves
+              from the keyframe before it. To change the whole clip, edit the keyframe at its start.
             </p>
           )}
         </div>
@@ -501,14 +498,14 @@ function PanCropWindow({
           />
           <KeyframeBar
             event={event}
-            keys={event.panCrop}
+            keys={keys}
             kind="panCrop"
             srcTime={srcTime}
-            here={keyHere ? event.panCrop.indexOf(keyHere) : -1}
+            here={keyHere ? keys.indexOf(keyHere) : -1}
             local={local}
             frame={frame}
             frameRate={settings.frameRate}
-            onAdd={() => A.setPanCropKeys(event.id, upsertKey(event.panCrop, { ...state, time: srcTime, ease: keyHere?.ease ?? 'smooth' }))}
+            onAdd={() => A.setPanCropKeys(event.id, upsertKey(keys, { ...state, time: srcTime, ease: keyHere?.ease ?? 'smooth' }))}
             onChange={(keys) => A.setPanCropKeys(event.id, keys)}
           />
         </div>

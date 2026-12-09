@@ -3,9 +3,11 @@ import { integratedLoudness, truePeak } from '@/engine/loudness'
 import {
   DEFAULT_PANCROP,
   type PanCropKey,
+  editKeysAt,
   fillZoom,
   fitFrame,
   framingZoom,
+  keysWithStart,
   normalizeAngle,
   panCropAt,
   placeBox,
@@ -16,6 +18,16 @@ import {
   withStretch
 } from '@/core/pancrop'
 import { DEFAULT_MASK, type MaskBox, convertMaskSpace, dragBox } from '@/core/mask'
+import {
+  dbToGain,
+  formatGain,
+  formatLevel,
+  gainFromLineFraction,
+  gainLineFraction,
+  gainToDb,
+  levelFromLineFraction,
+  levelLineFraction
+} from '@/core/volume'
 import { s } from './helpers'
 
 const sine = (freq: number, amplitude: number, seconds: number, rate = 48000, phase = 0): Float32Array =>
@@ -248,5 +260,79 @@ describe('mask ellipse and rectangle drags', () => {
     expect(square.cx - square.w / 2).toBeCloseTo(0.2)
     expect(square.cy - square.h / 2).toBeCloseTo(0.2)
     expect(round(dragBox(box, 'draw', 0, 0, [0.5, 0.5], [0.6, 0.6], false, true))).toEqual([0.5, 0.5, 0.2, 0.2])
+  })
+})
+
+describe('Pan/Crop window keyframes', () => {
+  const frame = s(1 / 30)
+  const zoomed = (t: number): PanCropKey => ({ ...DEFAULT_PANCROP, zoom: 2, time: s(t), ease: 'smooth' })
+
+  test('an event without keyframes shows one at its in-point with the untouched framing', () => {
+    expect(keysWithStart([], s(3))).toEqual([{ ...DEFAULT_PANCROP, time: s(3), ease: 'smooth' }])
+    expect(keysWithStart([zoomed(5)], s(3))).toEqual([zoomed(5)])
+  })
+
+  test('a change later in a clip animates from its start instead of reframing all of it', () => {
+    const keys = editKeysAt([], s(3), s(5), frame / 2, { zoom: 2 })
+    expect(keys.map((k) => [k.time, k.zoom])).toEqual([
+      [s(3), 1],
+      [s(5), 2]
+    ])
+    expect(panCropAt(keys, s(3)).zoom).toBe(1)
+    expect(panCropAt(keys, s(5)).zoom).toBe(2)
+  })
+
+  test('a change at the start reframes the whole clip', () => {
+    const keys = editKeysAt([], s(3), s(3) + frame / 4, frame / 2, { zoom: 2 })
+    expect(keys).toEqual([{ ...DEFAULT_PANCROP, zoom: 2, time: s(3), ease: 'smooth' }])
+  })
+
+  test('with one keyframe a change elsewhere adds another, starting from the framing there', () => {
+    const keys = editKeysAt([zoomed(3)], s(3), s(6), frame / 2, { cx: 0.7 })
+    expect(keys).toHaveLength(2)
+    expect(keys[0]).toEqual(zoomed(3))
+    expect(keys[1]).toMatchObject({ time: s(6), zoom: 2, cx: 0.7 })
+  })
+
+  test('a change on a keyframe changes only that one', () => {
+    const keys = editKeysAt([zoomed(3), zoomed(6)], s(3), s(6), frame / 2, { zoom: 3 })
+    expect(keys.map((k) => k.zoom)).toEqual([2, 3])
+  })
+})
+
+describe('clip volume line', () => {
+  test('0 dB is at the top, silence at the bottom, -12 dB about halfway', () => {
+    expect(gainLineFraction(1)).toBe(0)
+    expect(gainLineFraction(0)).toBe(1)
+    expect(gainLineFraction(dbToGain(-12))).toBeCloseTo(0.5, 1)
+    // Louder than 0 dB stays at the top.
+    expect(gainLineFraction(2)).toBe(0)
+  })
+
+  test('the line height and the gain convert both ways', () => {
+    for (const f of [0, 0.1, 0.37, 0.5, 0.9, 1]) expect(gainLineFraction(gainFromLineFraction(f))).toBeCloseTo(f, 9)
+    expect(gainFromLineFraction(-1)).toBe(1)
+    expect(gainFromLineFraction(2)).toBe(0)
+  })
+
+  test('the opacity line moves in even steps: halfway is 50 %', () => {
+    expect(levelLineFraction('video', 1)).toBe(0)
+    expect(levelLineFraction('video', 0.5)).toBe(0.5)
+    expect(levelLineFraction('video', 0)).toBe(1)
+    expect(levelFromLineFraction('video', 0.25)).toBe(0.75)
+    expect(levelFromLineFraction('video', 2)).toBe(0)
+    // Sound keeps its dB-like line.
+    expect(levelLineFraction('audio', dbToGain(-12))).toBeCloseTo(0.5, 1)
+    expect(formatLevel('video', 0.5)).toBe('opacity 50 %')
+    expect(formatLevel('audio', 0.5)).toBe('-6.0 dB')
+  })
+
+  test('levels read in dB', () => {
+    expect(gainToDb(0.5)).toBeCloseTo(-6.02, 2)
+    expect(formatGain(1)).toBe('0.0 dB')
+    expect(formatGain(0.5)).toBe('-6.0 dB')
+    expect(formatGain(dbToGain(3.5))).toBe('+3.5 dB')
+    expect(formatGain(0)).toBe('-inf dB')
+    expect(formatGain(0.99999)).toBe('0.0 dB')
   })
 })

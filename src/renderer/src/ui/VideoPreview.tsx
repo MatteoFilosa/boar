@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   ChevronDown,
+  ClipboardCopy,
   Grid2x2,
   Maximize,
   Minimize,
@@ -8,6 +9,7 @@ import {
   Play,
   RectangleHorizontal,
   RectangleVertical,
+  Save,
   Settings,
   Square
 } from 'lucide-react'
@@ -24,6 +26,7 @@ import { TransformOverlay } from './TransformOverlay'
 import { GUIDE_LABELS, SafeZones } from './SafeZones'
 import { openContextMenu } from './ContextMenu'
 import { Transport } from './Transport'
+import { commands } from './commands'
 
 const QUALITIES: { id: PreviewQuality; label: string }[] = [
   { id: 'draft', label: 'Draft (1/4)' },
@@ -296,6 +299,22 @@ export function VideoPreview(): React.JSX.Element {
           onClick={() => openDialog({ kind: 'projectProperties' })}
         >
           <Settings size={14} />
+        </button>
+        <button
+          className="tool-btn"
+          title={`Copy Snapshot to Clipboard: the frame at the cursor, ${settings.width}x${settings.height} (paste it anywhere, or with ${shortcutLabel('paste')} on the timeline)`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={commands.copySnapshot}
+        >
+          <ClipboardCopy size={14} />
+        </button>
+        <button
+          className="tool-btn"
+          title={`Save Snapshot to File: the frame at the cursor as a PNG, ${settings.width}x${settings.height} (full project size)`}
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={commands.saveSnapshot}
+        >
+          <Save size={14} />
         </button>
         <button
           className="tool-btn preview-full-screen"

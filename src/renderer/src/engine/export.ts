@@ -457,8 +457,14 @@ export async function renderEventAudio(ev: TimelineEvent, withFx: boolean, sampl
   return ctx.startRendering()
 }
 
-/** One frame of the project at time `t`, `width` pixels wide, composed like a render. */
-export async function renderStill(project: Project, t: Flicks, width: number, autoCrossfade = true): Promise<Blob> {
+/** One frame of the project at time `t`, `width` pixels wide (at most the project width), composed like a render. */
+export async function renderStill(
+  project: Project,
+  t: Flicks,
+  width: number,
+  autoCrossfade = true,
+  type: 'image/jpeg' | 'image/png' = 'image/jpeg'
+): Promise<Blob> {
   const scale = Math.min(1, width / project.settings.width)
   const w = Math.max(2, Math.round(project.settings.width * scale))
   const h = Math.max(2, Math.round(project.settings.height * scale))
@@ -476,7 +482,7 @@ export async function renderStill(project: Project, t: Flicks, width: number, au
   } finally {
     await decoder.dispose()
   }
-  return canvas.convertToBlob({ type: 'image/jpeg', quality: 0.85 })
+  return canvas.convertToBlob(type === 'image/png' ? { type } : { type, quality: 0.85 })
 }
 
 export function sliceAudio(buffer: AudioBuffer, from: number, to: number): AudioBuffer | null {

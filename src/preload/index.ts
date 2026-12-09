@@ -79,6 +79,7 @@ contextBridge.exposeInMainWorld('boar', {
   saveToLibrary: (dir: string, name: string, ext: string, data: Uint8Array): Promise<string> =>
     ipcRenderer.invoke('library:save', dir, name, ext, data),
   clipboardImage: (): Promise<string | null> => ipcRenderer.invoke('clipboard:image'),
+  copyImage: (png: Uint8Array): Promise<void> => ipcRenderer.invoke('clipboard:writeImage', png),
   keepMediaFile: (name: string, data: Uint8Array): Promise<string> => ipcRenderer.invoke('media:keep', name, data),
   shareEvents: (clip: unknown): Promise<void> => ipcRenderer.invoke('clipboard:share', clip),
   sharedEvents: (): Promise<unknown> => ipcRenderer.invoke('clipboard:shared'),

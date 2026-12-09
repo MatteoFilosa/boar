@@ -21,6 +21,7 @@ import {
 } from 'lucide-react'
 import * as A from '../../core/actions'
 import { FADE_CURVES, MAX_RATE, MIN_RATE, RATE_PRESETS, clampRate, formatRate } from '../../core/fades'
+import { formatLevel, levelFromLineFraction, levelLineFraction } from '../../core/volume'
 import { mediaById, useEditor } from '../../core/store'
 import { eventEnd, eventsOnTrack, findSnap, isGenerated, projectEnd, snapPoints } from '../../core/timeline'
 import {
@@ -31,7 +32,7 @@ import {
   frameFlicks,
   quantizeToFrame
 } from '../../core/time'
-import type { Project, TimelineEvent } from '../../core/types'
+import type { Project, TimelineEvent, TrackKind } from '../../core/types'
 import type { Draft } from 'immer'
 import { onMediaCacheChange } from '../../media/cache'
 import { importFiles, importPaths } from '../../media/importer'
@@ -51,6 +52,7 @@ import {
   EDGE_PX,
   FADE_HANDLE_PX,
   FADE_ZONE_H,
+  GAIN_GRAB_PX,
   MARKER_BAR_H,
   SNAP_PX,
   TIMELINE_TOP_H,
@@ -58,6 +60,8 @@ import {
   type TrackLayout,
   flicksToPx,
   fxButton,
+  gainFractionPerPx,
+  levelLineY,
   layoutAt,
   layoutTracks,
   panCropButton,
@@ -67,7 +71,14 @@ import {
   xToTime
 } from './geometry'
 
-type Zone = 'body' | 'trimL' | 'trimR' | 'fadeIn' | 'fadeOut' | 'panCrop' | 'fx'
+type Zone = 'body' | 'trimL' | 'trimR' | 'fadeIn' | 'fadeOut' | 'panCrop' | 'fx' | 'gain'
+
+/** Shift while dragging a level line: it moves this much slower, for small changes. */
+const FINE_GAIN = 0.2
+const LEVEL_HINTS: Record<TrackKind, string> = {
+  audio: 'Volume line: drag down to lower the clip, up to raise it (Shift: fine, double-click: 0 dB)',
+  video: 'Opacity line: drag down to make the clip see-through, up to make it solid again (Shift: fine, double-click: 100 %)'
+}
 
 type Hit =
   | { kind: 'event'; event: TimelineEvent; zone: Zone; layout: TrackLayout }
@@ -143,6 +154,22 @@ type Drag =
       moved: boolean
       clickTime: Flicks
       items: TrimItem[]
+    }
+  | {
+      /** The level line of events (volume of sound, opacity of pictures): up and down sets their gain. */
+      kind: 'gain'
+      /** Sound or picture: the grabbed event's kind, the others follow only if they are the same. */
+      level: TrackKind
+      x0: number
+      y0: number
+      moved: boolean
+      clickTime: Flicks
+      ids: string[]
+      /** Where the line is in the event body (0 top = as recorded / opaque, 1 bottom = silent / transparent). */
+      fraction: number
+      lastY: number
+      /** Body fraction per pixel of the grabbed event. */
+      perPx: number
     }
   | {
       kind: 'rubber'
@@ -399,10 +426,18 @@ function hitTest(x: number, y: number): Hit {
     const edge = Math.min(EDGE_PX, ew / 4)
     if (x - ex <= edge) return { kind: 'event', event, zone: 'trimL', layout }
     if (ex + ew - x <= edge) return { kind: 'event', event, zone: 'trimR', layout }
+    // The event box starts 1 px into the row and is 3 px shorter (see drawEvent).
+    const lineY = levelLineY(layout.height - 3, levelLineFraction(event.kind, event.gain))
+    if (hasLevelLine(event) && Math.abs(rowY - 1 - lineY) <= GAIN_GRAB_PX) {
+      return { kind: 'event', event, zone: 'gain', layout }
+    }
     return { kind: 'event', event, zone: 'body', layout }
   }
   return { kind: 'track', layout }
 }
+
+/** Events with a level line to drag: every video event (opacity), audio events with a file (volume). */
+const hasLevelLine = (e: TimelineEvent): boolean => e.kind === 'video' || (!isGenerated(e) && !!mediaById(e.mediaId))
 
 interface TransitionDrop {
   event: TimelineEvent
@@ -453,7 +488,8 @@ const HOVER_CURSORS: Record<Zone, string> = {
   fadeIn: 'nesw-resize',
   fadeOut: 'nwse-resize',
   panCrop: 'pointer',
-  fx: 'pointer'
+  fx: 'pointer',
+  gain: 'ns-resize'
 }
 
 /** Ctrl over an event edge: time stretch, shown as a double arrow with a wave. */
@@ -553,6 +589,22 @@ function beginEventDrag(
 ): Drag | null {
   const s = get()
   const event = hit.event
+  if (hit.zone === 'gain') {
+    // The selected events of the same kind move together when the grabbed one is among them.
+    const ids = new Set(s.selection.includes(event.id) ? s.selection : [event.id])
+    return {
+      kind: 'gain',
+      level: event.kind,
+      x0: x,
+      y0: y,
+      moved: false,
+      clickTime,
+      ids: s.project.events.filter((o) => ids.has(o.id) && o.kind === event.kind && hasLevelLine(o)).map((o) => o.id),
+      fraction: levelLineFraction(event.kind, event.gain),
+      lastY: y,
+      perPx: gainFractionPerPx(hit.layout.height - 3)
+    }
+  }
   if (hit.zone === 'body') {
     if (!s.selection.includes(event.id)) return null
     const ids = new Set(s.selection)
@@ -622,7 +674,21 @@ function eventsDragItem(drag: Extract<Drag, { kind: 'move' }>): WindowDragItem |
   return { id: 'clip', clip, length, anchorTrackId: drag.layouts[drag.anchorIndex]?.track.id, grab: Math.max(0, drag.clickTime - start) }
 }
 
-function applyDrag(drag: Exclude<Drag, { kind: 'rubber' | 'range' }>, x: number, y: number, freeMove: boolean): void {
+/** Moves the level line to pointer height `y` (relative to where it was grabbed). */
+function applyGainDrag(drag: Extract<Drag, { kind: 'gain' }>, y: number, fine: boolean): void {
+  drag.fraction = Math.min(1, Math.max(0, drag.fraction + (y - drag.lastY) * drag.perPx * (fine ? FINE_GAIN : 1)))
+  drag.lastY = y
+  const gain = levelFromLineFraction(drag.level, drag.fraction)
+  const ids = new Set(drag.ids)
+  A.updateGesture((d) => {
+    for (const ev of d.events) if (ids.has(ev.id)) ev.gain = gain
+  })
+  const count = drag.ids.length > 1 ? ` on ${drag.ids.length} events` : ''
+  const level = drag.level === 'audio' ? `Volume ${formatLevel('audio', gain)}` : `Opacity ${formatLevel('video', gain).replace(/^opacity /, '')}`
+  A.setStatus(`${level}${count} · Shift: fine · double-click: ${drag.level === 'audio' ? '0 dB' : '100 %'}`)
+}
+
+function applyDrag(drag: Exclude<Drag, { kind: 'rubber' | 'range' | 'gain' }>, x: number, y: number, freeMove: boolean): void {
   const s = get()
   const { view, options } = s
   const frameRate = s.project.settings.frameRate
@@ -1005,6 +1071,8 @@ export function Timeline(): React.JSX.Element {
   const rulerDragRef = useRef<RulerDrag | null>(null)
   /** Last pointer position over the tracks (null when outside), for cursor updates on Ctrl. */
   const hoverRef = useRef<{ x: number; y: number } | null>(null)
+  /** The pointer is over a volume line (its hint shows once when it gets there). */
+  const hoverGainRef = useRef(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const edgeRef = useRef<EdgeScroller | null>(null)
   if (!edgeRef.current) edgeRef.current = new EdgeScroller(() => scrollRef.current)
@@ -1283,7 +1351,7 @@ export function Timeline(): React.JSX.Element {
       if (stretch) {
         if (!s.selection.includes(hit.event.id)) A.selectEvents([hit.event.id], 'replace')
       } else if (additive) A.selectEvents([hit.event.id], 'toggle')
-      else if (!s.selection.includes(hit.event.id) || hit.zone !== 'body') A.selectEvents([hit.event.id], 'replace')
+      else if (!s.selection.includes(hit.event.id) || (hit.zone !== 'body' && hit.zone !== 'gain')) A.selectEvents([hit.event.id], 'replace')
       const drag = beginEventDrag(hit, x, y, clickTime, stretch)
       dragRef.current = drag
       if (drag) A.beginGesture()
@@ -1325,10 +1393,15 @@ export function Timeline(): React.JSX.Element {
       hoverRef.current = { x, y }
       const hit = hitTest(x, y)
       const button = hit.kind === 'transition' || (hit.kind === 'event' && (hit.zone === 'panCrop' || hit.zone === 'fx'))
-      e.currentTarget.style.cursor = get().editTool === 'select' && !button ? 'crosshair' : hoverCursor(hit, e.ctrlKey || e.metaKey)
+      const select = get().editTool === 'select'
+      e.currentTarget.style.cursor = select && !button ? 'crosshair' : hoverCursor(hit, e.ctrlKey || e.metaKey)
+      // Coming onto a level line says what it does (once, not at every move).
+      const onGain = !select && hit.kind === 'event' && hit.zone === 'gain'
+      if (onGain && !hoverGainRef.current) A.setStatus(LEVEL_HINTS[hit.event.kind])
+      hoverGainRef.current = onGain
       return
     }
-    const { clientX, clientY, altKey } = e
+    const { clientX, clientY, altKey, shiftKey } = e
     if (drag.kind === 'move' && drag.moved && bridge) {
       // Out of the window the events wait at their place; another editor window can take a copy.
       const out = isOutside(clientX, clientY)
@@ -1342,12 +1415,14 @@ export function Timeline(): React.JSX.Element {
         return
       }
     }
-    dragTo(clientX, clientY, altKey)
-    // Near an edge the view scrolls and the drag follows.
-    if (drag.moved) edge.update(clientX, clientY, drag.kind === 'move' || drag.kind === 'rubber', () => dragTo(clientX, clientY, altKey))
+    dragTo(clientX, clientY, altKey, shiftKey)
+    // Near an edge the view scrolls and the drag follows (not for the volume line, which only goes up and down).
+    if (drag.moved && drag.kind !== 'gain') {
+      edge.update(clientX, clientY, drag.kind === 'move' || drag.kind === 'rubber', () => dragTo(clientX, clientY, altKey, shiftKey))
+    }
   }
 
-  const dragTo = (clientX: number, clientY: number, altKey: boolean): void => {
+  const dragTo = (clientX: number, clientY: number, altKey: boolean, shiftKey = false): void => {
     const drag = dragRef.current
     if (!drag) return
     const { x, y } = local({ clientX, clientY })
@@ -1359,6 +1434,10 @@ export function Timeline(): React.JSX.Element {
       const { t, snapAt } = selectionTime(xToTime(x, get().view), drag.points, altKey)
       A.setTimeSelection({ start: Math.min(drag.anchor, t), end: Math.max(drag.anchor, t) })
       useEditor.setState({ snapLine: snapAt })
+      return
+    }
+    if (drag.kind === 'gain') {
+      applyGainDrag(drag, y, shiftKey)
       return
     }
     if (drag.kind !== 'rubber') {
@@ -1632,7 +1711,15 @@ export function Timeline(): React.JSX.Element {
               onDoubleClick={(e) => {
                 const { x, y } = local(e)
                 const hit = hitTest(x, y)
-                if (hit.kind === 'event' && hit.event.text) A.openTextEditor(hit.event.id)
+                if (hit.kind === 'event' && hit.zone === 'gain') {
+                  // Back to 0 dB or fully opaque (with the selected events of that kind when the clip is among them).
+                  const kind = hit.event.kind
+                  const ids = get().selection.includes(hit.event.id) ? get().selection : [hit.event.id]
+                  if (get().project.events.some((o) => ids.includes(o.id) && o.kind === kind && o.gain !== 1)) {
+                    if (kind === 'audio') A.setEventGain(ids, 1)
+                    else A.setEventOpacity(ids, 1)
+                  }
+                } else if (hit.kind === 'event' && hit.event.text) A.openTextEditor(hit.event.id)
                 else if (hit.kind === 'event' && hit.event.shape) A.openShapeEditor(hit.event.id)
                 else if (hit.kind === 'event' && hit.event.kind === 'video') A.openPanCrop(hit.event.id)
               }}

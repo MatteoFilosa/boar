@@ -328,3 +328,31 @@ export function upsertKey(keys: readonly PanCropKey[], key: PanCropKey): PanCrop
   out.sort((a, b) => a.time - b.time)
   return out
 }
+
+/**
+ * The keyframes of the Event Pan/Crop window: an event without any shows one at
+ * its in-point holding the untouched framing, so a change later in the clip
+ * animates from where the clip starts instead of reframing all of it.
+ */
+export function keysWithStart(keys: readonly PanCropKey[], inPoint: Flicks): PanCropKey[] {
+  return keys.length > 0 ? [...keys] : [{ ...DEFAULT_PANCROP, time: inPoint, ease: 'smooth' }]
+}
+
+/**
+ * A framing change made in the Event Pan/Crop window at source time `time`:
+ * it changes the keyframe there (closer than `tolerance`, half a frame), or
+ * adds one with the framing there plus `patch`. The in-point counts as a
+ * keyframe before the first change (see `keysWithStart`).
+ */
+export function editKeysAt(
+  keys: readonly PanCropKey[],
+  inPoint: Flicks,
+  time: Flicks,
+  tolerance: Flicks,
+  patch: Partial<PanCropState>
+): PanCropKey[] {
+  const shown = keysWithStart(keys, inPoint)
+  const here = shown.find((k) => Math.abs(k.time - time) < tolerance)
+  if (here) return shown.map((k) => (k === here ? { ...k, ...patch } : k))
+  return upsertKey(shown, { ...panCropAt(shown, time), ...patch, time, ease: 'smooth' })
+}

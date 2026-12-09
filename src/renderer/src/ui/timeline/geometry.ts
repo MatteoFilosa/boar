@@ -12,6 +12,8 @@ export const EDGE_PX = 6
 /** Grab distance for fade handles (event top corners), in px. */
 export const FADE_HANDLE_PX = 7
 export const FADE_ZONE_H = 12
+/** Grab distance of the volume line of audio events, in px. */
+export const GAIN_GRAB_PX = 4
 export const SNAP_PX = 8
 /** Empty space below the last track (drop target for new tracks). */
 export const TRACKS_TAIL_PX = 140
@@ -26,6 +28,22 @@ export const pxToFlicks = (px: number, view: ViewState): Flicks =>
   Math.round((px / view.pxPerSecond) * FLICKS_PER_SECOND)
 
 export const flicksToPx = (t: Flicks, view: ViewState): number => (t / FLICKS_PER_SECOND) * view.pxPerSecond
+
+/** Header height of an event box `h` px tall. */
+export const eventHeadH = (h: number): number => Math.min(EVENT_HEAD_H, Math.floor(h * 0.35))
+
+/** Height of the body under the header, where the volume line moves. */
+const gainSpan = (h: number): number => Math.max(1, h - eventHeadH(h) - 2)
+
+/**
+ * The level line (volume or opacity) of an event box `h` px tall, `fraction`
+ * of the way down its body: y from the box's top edge. 0 lies on the bottom of
+ * the header (as recorded, opaque), 1 near the bottom edge (silent, transparent).
+ */
+export const levelLineY = (h: number, fraction: number): number => eventHeadH(h) + fraction * gainSpan(h)
+
+/** Fraction of the body that `dy` px cover (for relative and slowed drags). */
+export const gainFractionPerPx = (h: number): number => 1 / gainSpan(h)
 
 /** The Event Pan/Crop button in the top-right corner of video events. */
 export function panCropButton(eventX: number, eventW: number, eventTop: number): { x: number; y: number; size: number } | null {

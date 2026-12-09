@@ -106,6 +106,8 @@ export interface BoarBridge {
   saveToLibrary(dir: string, name: string, ext: string, data: Uint8Array): Promise<string>
   /** Saves the clipboard image as a PNG file; null when the clipboard has no image. */
   clipboardImage(): Promise<string | null>
+  /** Puts a PNG image on the system clipboard (Copy Snapshot). */
+  copyImage(png: Uint8Array): Promise<void>
   /** Writes a dropped file that has no path (dragged out of a web page) to the app's media folder; returns its path. */
   keepMediaFile(name: string, data: Uint8Array): Promise<string>
   /** Caption translation models (src/main/translate.ts): language pairs like 'it-en' and whether they are on disk. */

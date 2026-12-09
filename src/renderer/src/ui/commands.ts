@@ -10,6 +10,7 @@ import { checkForUpdates } from './updates'
 import { stepInterfaceScale } from './interfaceScale'
 import { reverseEvents } from '../engine/reverse'
 import { pasteEvents } from './windowLink'
+import { copySnapshot, saveSnapshot } from '../engine/snapshot'
 
 /**
  * Ctrl+V: an image on the system clipboard (a screenshot, "Copy image" in the
@@ -35,6 +36,9 @@ export const commands = {
   saveProjectAs: (): void => void saveProject(true),
   importMedia: (): void => openImportDialog(),
   properties: (): void => A.openDialog({ kind: 'projectProperties' }),
+  // The status line says when it fails.
+  saveSnapshot: (): void => void saveSnapshot().catch(() => undefined),
+  copySnapshot: (): void => void copySnapshot().catch(() => undefined),
   render: (): void => {
     getEngine().pause()
     A.openDialog({ kind: 'render' })

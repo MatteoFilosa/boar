@@ -4,12 +4,14 @@ import { crossfadeIn, crossfadeOut, eventEnd, eventsOnTrack, isGenerated } from 
 import { type FrameRate, flicksToSeconds, formatTimecode, fps, frameFlicks, secondsToFlicks } from '../../core/time'
 import type { MediaItem, TimelineEvent } from '../../core/types'
 import { type FadeCurve, fadeShape, formatRate } from '../../core/fades'
+import { formatLevel, levelLineFraction } from '../../core/volume'
 import { imageCache, peakCache, thumbAt, thumbCache } from '../../media/cache'
 import {
-  EVENT_HEAD_H,
   MARKER_BAR_H,
   type TrackLayout,
+  eventHeadH,
   flicksToPx,
+  levelLineY,
   panCropButton,
   fxButton,
   timeToX,
@@ -49,7 +51,8 @@ const C = {
   loop: '#4f9cff',
   hint: '#6b6f79',
   transition: '#4f9cff',
-  onTransition: '#ffffff'
+  onTransition: '#ffffff',
+  gainLine: '#4f9cff'
 }
 
 /** Reads the canvas colors from the theme. */
@@ -70,6 +73,7 @@ function syncTheme(): void {
   C.hint = themeColor('text-faint')
   C.transition = themeColor('accent')
   C.onTransition = themeColor('on-accent')
+  C.gainLine = themeColor('accent')
 }
 syncTheme()
 onThemeChange(syncTheme)
@@ -287,7 +291,7 @@ function drawEvent(
   if (x1 <= x0 || h <= 4) return
   const color = TRACK_COLORS[layout.track.color % TRACK_COLORS.length]
   const media = mediaById(e.mediaId)
-  const headH = Math.min(EVENT_HEAD_H, Math.floor(h * 0.35))
+  const headH = eventHeadH(h)
 
   ctx.save()
   ctx.beginPath()
@@ -313,8 +317,15 @@ function drawEvent(
     ctx.textBaseline = 'middle'
     ctx.fillText(`${SHAPE_SIGNS[e.shape.kind]}  ${e.shape.kind}`, Math.max(x, 0) + 8, y + headH + (h - headH) / 2)
   } else if (media) {
-    if (e.kind === 'video') drawThumbnails(ctx, e, media, x, y + headH, h - headH, x0, x1, view)
-    else drawWaveform(ctx, e, media, x, y + headH, h - headH, x0, x1, view, color)
+    if (e.kind === 'video') {
+      drawThumbnails(ctx, e, media, x, y + headH, h - headH, x0, x1, view)
+      // A clip made see-through by its opacity line looks dimmer, like the waveform of a quieter sound.
+      if (e.gain < 1) {
+        ctx.fillStyle = `rgba(0,0,0,${((1 - Math.max(0, e.gain)) * 0.6).toFixed(3)})`
+        ctx.fillRect(x0, y + headH, x1 - x0, h - headH)
+      }
+    }
+    else drawWaveform(ctx, e, media, x, y + headH, h - headH, x0, x1, view, color, e.gain)
   }
   ctx.globalAlpha = selected ? 0.95 : 0.72
   ctx.fillStyle = color
@@ -327,6 +338,7 @@ function drawEvent(
   if (e.fadeOut > xOut) drawFade(ctx, x, y, w, h, flicksToPx(e.fadeOut, view), 'out', e.fadeOutCurve)
   if (e.rate !== 1) drawRateMark(ctx, x0, x1, y + headH, e.rate)
   if (e.envelope.length > 0) drawEnvelope(ctx, e, x, y + headH, h - headH, x0, x1, view)
+  if (e.gain !== 1 && (e.kind === 'video' || media)) drawLevelLine(ctx, x0, x1, y + levelLineY(h, levelLineFraction(e.kind, e.gain)))
 
   ctx.fillStyle = C.text
   ctx.font = FONT
@@ -383,7 +395,7 @@ export function transitionTags(s: EditorState, trackEvents: TimelineEvent[], row
   const spans = transitionSpans(trackEvents, frameFlicks(s.project.settings.frameRate) / 2)
   if (spans.length === 0) return []
   const h = rowH - 3
-  const headH = Math.min(EVENT_HEAD_H, Math.floor(h * 0.35))
+  const headH = eventHeadH(h)
   const tagH = Math.min(14, h - headH - 4)
   if (tagH < 9) return []
   return spans.map((span) => {
@@ -510,10 +522,26 @@ function drawFxButton(ctx: CanvasRenderingContext2D, x: number, y: number, size:
 }
 
 function eventLabel(e: TimelineEvent, media: MediaItem | undefined): string {
-  if (e.text) return 'Text'
-  if (e.shape) return 'Shape'
-  if (!media) return 'Missing media'
-  return e.rate !== 1 ? `${media.name}  ·  ${formatRate(e.rate)}` : media.name
+  const parts = [e.text ? 'Text' : e.shape ? 'Shape' : (media?.name ?? 'Missing media')]
+  if (e.rate !== 1 && !e.text && !e.shape) parts.push(formatRate(e.rate))
+  if (e.gain !== 1) parts.push(formatLevel(e.kind, e.gain))
+  return parts.join('  ·  ')
+}
+
+/** The level line of an event that is not at full volume or opacity (dragged from just under the header). */
+function drawLevelLine(ctx: CanvasRenderingContext2D, x0: number, x1: number, y: number): void {
+  const ly = Math.round(y) + 0.5
+  ctx.save()
+  ctx.strokeStyle = 'rgba(0,0,0,0.55)'
+  ctx.lineWidth = 3
+  ctx.beginPath()
+  ctx.moveTo(x0, ly)
+  ctx.lineTo(x1, ly)
+  ctx.stroke()
+  ctx.strokeStyle = C.gainLine
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+  ctx.restore()
 }
 
 /** Zigzag under the header of an event whose playback rate was changed. */
@@ -647,7 +675,8 @@ function drawWaveform(
   x0: number,
   x1: number,
   view: ViewState,
-  color: string
+  color: string,
+  gain: number
 ): void {
   if (h < 6) return
   const peaks = peakCache.get(media.id)
@@ -675,8 +704,9 @@ function drawWaveform(
       b1 = Math.min(data.length, b1)
       let peak = 0
       for (let b = b0; b < b1; b++) if (data[b] > peak) peak = data[b]
-      if (peak < 0.003) continue
-      const half = Math.max(0.5, peak * amp)
+      if (peak * gain < 0.003) continue
+      // The waveform follows the event volume, like the sound it stands for.
+      const half = Math.max(0.5, Math.min(amp, peak * gain * amp))
       ctx.fillRect(px, mid - half, 1, half * 2)
     }
   }
