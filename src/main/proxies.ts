@@ -52,6 +52,22 @@ async function convertedPath(source: string): Promise<string> {
   return join(convertedDir(), key, `${stem}.mp4`)
 }
 
+// Voice-over takes recorded from the microphone: written straight into their
+// final file (a WAV whose header says "to the end of the file" until the take
+// ends), so a crash leaves a take that plays. Projects use them: never pruned.
+
+const recordingsDir = (): string => join(app.getPath('userData'), 'Recordings')
+
+async function recordingPath(name: string): Promise<string> {
+  const stem = name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, '_').replace(/[. ]+$/, '').slice(0, 120) || 'Voice-over'
+  await mkdir(recordingsDir(), { recursive: true })
+  for (let n = 1; ; n++) {
+    const path = join(recordingsDir(), `${stem}${n > 1 ? ` (${n})` : ''}.wav`)
+    if (!existsSync(path)) return path
+  }
+}
+
+/** Files being written; `part` is renamed to `path` when finished (the same for takes). */
 const writing = new Map<number, { handle: FileHandle; part: string; path: string }>()
 let nextId = 1
 
@@ -70,6 +86,7 @@ export function registerProxyIpc(): void {
   allowMediaDir(proxyDir())
   allowMediaDir(reversedDir())
   allowMediaDir(convertedDir())
+  allowMediaDir(recordingsDir())
   void prune()
 
   /** The proxy of a source file, if it exists (and marks it as used). */
@@ -119,6 +136,15 @@ export function registerProxyIpc(): void {
     writing.set(id, { handle, part, path })
     return id
   })
+  /** Starts writing a voice-over take ( without extension); written and finished like a proxy. */
+  ipcMain.handle('record:create', async (_event, name: string) => {
+    if (typeof name !== 'string') throw new Error('No name')
+    const path = await recordingPath(name)
+    const handle = await open(path, 'wx')
+    const id = nextId++
+    writing.set(id, { handle, part: path, path })
+    return id
+  })
   ipcMain.handle('proxy:write', async (_event, id: number, position: number, data: Uint8Array) => {
     const file = writing.get(id)
     if (!file) throw new Error('Proxy is not open')
@@ -129,7 +155,7 @@ export function registerProxyIpc(): void {
     if (!file) throw new Error('Proxy is not open')
     writing.delete(id)
     await file.handle.close()
-    await rename(file.part, file.path)
+    if (file.part !== file.path) await rename(file.part, file.path)
     return file.path
   })
   ipcMain.handle('proxy:abort', async (_event, id: number) => {

@@ -851,7 +851,23 @@ input[type='range'] {
   grid-row: 1;
   grid-column: 2;
   overflow: hidden;
+  position: relative;
   background: var(--ruler);
+}
+
+/* Naming a marker: a field over its flag in the marker bar. */
+.tl-marker-input {
+  position: absolute;
+  top: 1px;
+  width: 180px;
+  height: 16px;
+  padding: 0 4px;
+  font-size: 11px;
+  color: var(--text-strong);
+  background: var(--input);
+  border: 1px solid var(--accent);
+  border-radius: 2px;
+  outline: none;
 }
 
 .tl-ruler canvas {
@@ -3562,4 +3578,61 @@ body.dragging-track * {
   margin: 0;
   font-size: 12px;
   line-height: 1.4;
+}
+
+/* Record Voice-over */
+
+.record-window {
+  top: 96px;
+  left: calc(50% - 260px);
+  width: min(520px, calc(100vw - 32px));
+}
+
+.rec-meter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.rec-meter-track {
+  flex: 1;
+  height: 10px;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  background: var(--input);
+  overflow: hidden;
+}
+
+.rec-meter-bar {
+  height: 100%;
+  width: 0;
+  background: var(--play);
+}
+
+.rec-meter-bar.hot {
+  background: var(--stop);
+}
+
+.rec-options {
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+.rec-transport {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.rec-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--stop);
+}
+
+.rec-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-strong);
 }

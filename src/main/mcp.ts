@@ -53,7 +53,9 @@ const INSTRUCTIONS =
   'Every edit is one undo step in the editor (undo tool or Ctrl+Z). Prefer few, precise edits; tell the user what you changed.'
 
 /** Tools that read files by path (`path` or `paths` arguments). */
-const PATH_TOOLS = new Set(['import_media', 'add_media', 'media_info', 'look_at_media', 'freeze_frame', 'timelapse'])
+const PATH_TOOLS = new Set(['import_media', 'add_media', 'media_info', 'look_at_media', 'freeze_frame', 'timelapse', 'import_captions'])
+/** Subtitle files import_captions reads. */
+const isSubtitleFile = (path: string): boolean => /\.(srt|vtt)$/i.test(path)
 
 const newToken = (): string => randomBytes(24).toString('hex')
 const configPath = (): string => join(app.getPath('userData'), 'mcp.json')
@@ -175,7 +177,7 @@ async function handleRpc(message: RpcMessage): Promise<object | null> {
         const args = (params.arguments ?? {}) as Record<string, unknown>
         if (typeof params.name === 'string' && PATH_TOOLS.has(params.name)) {
           const paths = [...(Array.isArray(args.paths) ? args.paths : []), args.path]
-          allowMediaPaths(paths.filter((p): p is string => typeof p === 'string' && isAbsolute(p) && isMediaFile(p) && existsSync(p)))
+          allowMediaPaths(paths.filter((p): p is string => typeof p === 'string' && isAbsolute(p) && (isMediaFile(p) || isSubtitleFile(p)) && existsSync(p)))
         }
         // Long tools (transcription, analysis) may take minutes.
         return result(id, await askEditor('call', { name: params.name, arguments: args }, 20 * 60_000))

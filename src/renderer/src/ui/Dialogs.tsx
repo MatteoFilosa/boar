@@ -21,6 +21,8 @@ import { DuckingDialog } from './DuckingDialog'
 import { TransitionWindow } from './TransitionBrowser'
 import { ReframeDialog } from './ReframeDialog'
 import { TranslateDialog } from './TranslateDialog'
+import { ExportCaptionsDialog } from './ExportCaptionsDialog'
+import { RecordWindow } from './RecordWindow'
 import { ReverseDialog } from './ReverseDialog'
 import { AutoZoomDialog } from './AutoZoomDialog'
 import { AgentDialog } from './AgentDialog'
@@ -346,6 +348,10 @@ export function Dialogs(): React.JSX.Element | null {
       return <ReverseDialog />
     case 'translate':
       return <TranslateDialog trackId={dialog.trackId} />
+    case 'record':
+      return <RecordWindow />
+    case 'exportCaptions':
+      return <ExportCaptionsDialog trackId={dialog.trackId} />
     case 'autoZoom':
       return <AutoZoomDialog />
     case 'agents':

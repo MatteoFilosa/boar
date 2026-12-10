@@ -309,6 +309,11 @@ export function registerLibraryIpc(): void {
     }
     await clipboard.write([new ClipboardItem({ 'image/png': new Blob([data], { type: 'image/png' }) })])
   })
+  // Copy Markers as YouTube Chapters (and other text an agent asks for).
+  ipcMain.handle('clipboard:writeText', (_event, text: unknown) => {
+    if (typeof text !== 'string' || text.length > 1_000_000) throw new Error('Not text')
+    clipboard.writeText(text)
+  })
   /**
    * A file dropped without a path on disk (an image dragged out of a web page)
    * is kept in the pasted media folder, so the project can open it again.

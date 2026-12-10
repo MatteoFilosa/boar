@@ -37,6 +37,9 @@ import { languageLabel } from '../core/translation'
 import { reverseEvents } from '../engine/reverse'
 import { copySnapshot, saveSnapshot } from '../engine/snapshot'
 import { dbToGain, formatGain, formatOpacity } from '../core/volume'
+import { youtubeChapters } from '../core/chapters'
+import { formatSubtitles } from '../core/srt'
+import { exportCaptions, importCaptionText, isSubtitleFile, trackCues } from '../engine/captionFiles'
 import { importFiles, importPaths, kindOfName } from '../media/importer'
 import { coverFrame, placedFrame } from '../core/layouts'
 import type { PanCropKey, PanCropState } from '../core/pancrop'
@@ -195,6 +198,14 @@ function describeEvent(e: TimelineEvent, trackIndex: Map<string, number>): Recor
   if (e.fadeOut) out.fadeOut = sec(e.fadeOut)
   if (e.kind === 'audio' && e.gain !== 1) out.volume = formatGain(e.gain)
   if (e.kind === 'video' && e.gain !== 1) out.opacity = formatOpacity(e.gain)
+  if (e.kind === 'audio' && e.envelope.length) {
+    // Timeline seconds; Auto Ducking writes many points: those are summed up.
+    const points = e.envelope.map((p) => ({ time: sec(timelineTime(e, p.time)), volume: formatGain(p.gain) }))
+    out.volumeEnvelope =
+      points.length <= 12
+        ? points
+        : `${points.length} points from ${formatGain(Math.min(...e.envelope.map((p) => p.gain)))} to ${formatGain(Math.max(...e.envelope.map((p) => p.gain)))}`
+  }
   if (e.fx.length) out.fx = e.fx.map((f) => f.type)
   if (e.transition) out.transitionIn = e.transition.type
   if (e.transitionOut) out.transitionOut = e.transitionOut.type
@@ -882,6 +893,78 @@ const TOOLS: Tool[] = [
     }
   },
   {
+    name: 'export_captions',
+    title: 'Export captions as subtitles',
+    description:
+      'Saves a caption track as a subtitle file (SubRip .srt or WebVTT .vtt) to upload next to the video, so viewers can switch subtitles on (one file per language: export each translated track "Captions (EN)" too). ' +
+      'The user picks where in a save dialog. save=false returns the text instead of saving. selection_only=true keeps what plays in the time selection, timed from its start (for a render of the selection).',
+    inputSchema: object(
+      {
+        track: S.int('The caption track (default: the track named "Captions", else the first with text)'),
+        format: S.str('File format (default srt)', ['srt', 'vtt']),
+        selection_only: S.bool('Only the time selection (default false)'),
+        save: S.bool('Ask where to save the file (default true); false returns the text')
+      },
+      []
+    ),
+    run: async (a) => {
+      const tracks = captionTracks()
+      const id = trackId(a) ?? tracks.find((t) => t.name === 'Captions')?.id ?? tracks[0]?.id
+      if (!id || !tracks.some((t) => t.id === id)) throw new ToolError('No captions on that track: add_captions makes them')
+      const format = oneOf(a, 'format', ['srt', 'vtt'] as const, 'srt')
+      const selectionOnly = bool(a, 'selection_only', false)
+      if (selectionOnly && !get().timeSelection) throw new ToolError('There is no time selection')
+      if (!bool(a, 'save', true)) {
+        const cues = trackCues(id, selectionOnly)
+        if (cues.length === 0) throw new ToolError('No captions to export there')
+        return formatSubtitles(cues, format)
+      }
+      try {
+        const done = await exportCaptions(id, format, selectionOnly)
+        return done ? `Saved ${done.count} captions: ${done.path}` : 'The user cancelled the save dialog'
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : String(err))
+      }
+    }
+  },
+  {
+    name: 'import_captions',
+    title: 'Import subtitles as captions',
+    description:
+      'Turns a subtitle file (SubRip .srt or WebVTT .vtt, by absolute path, or its text) into caption events on a caption track, keeping its times ' +
+      '(from `at` seconds, default 0: the start of the timeline). A file named like "video.en.srt" goes on a track "Captions (EN)". The captions have no word timings, so word-by-word styles show them whole.',
+    inputSchema: object(
+      {
+        path: S.str('Absolute path of a .srt or .vtt file'),
+        text: S.str('The subtitle text itself, instead of a path'),
+        at: S.num('Timeline seconds where the file\'s 0:00 goes (default 0)'),
+        style: S.str('Caption look (default subtitle)', CAPTION_STYLES.map((c) => c.id))
+      },
+      []
+    ),
+    run: async (a) => {
+      const at = secondsToFlicks(num(a, 'at', { min: 0, def: 0 }))
+      const style = oneOf(a, 'style', CAPTION_STYLES.map((c) => c.id), 'subtitle')
+      let text = typeof a.text === 'string' ? a.text : ''
+      let name = 'Captions.srt'
+      if (!text) {
+        if (a.path === undefined) throw new ToolError('Give path (a .srt or .vtt file) or text')
+        if (!bridge) throw new ToolError('Reading files by path needs the desktop app')
+        const path = str(a, 'path')
+        if (!isSubtitleFile(path)) throw new ToolError('Only SubRip (.srt) and WebVTT (.vtt) files')
+        const response = await fetch(mediaPathUrl(path)).catch(() => null)
+        if (!response?.ok) throw new ToolError(`Cannot read ${path}`)
+        text = await response.text()
+        name = path.split(/[\\/]/).pop() ?? path
+      }
+      try {
+        return `Added ${importCaptionText(text, name, { at, style })} captions`
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : String(err))
+      }
+    }
+  },
+  {
     name: 'set_format',
     title: 'Set the video format',
     description: 'Changes the frame size: 16:9 (YouTube), 9:16 (Shorts, Reels, TikTok), 1:1 or 4:5.',
@@ -1254,6 +1337,23 @@ const TOOLS: Tool[] = [
     run: (a) => `Speed set on ${A.setPlaybackRate(eventIds(a), num(a, 'rate', { min: 0.25, max: 4 }))} event(s)`
   },
   {
+    name: 'slip',
+    title: 'Slip a clip',
+    description:
+      'Moves the part of the file a clip plays without moving or resizing the clip (a slip edit, Alt+drag in the timeline): positive seconds play later material of the file, negative earlier. ' +
+      'Its grouped events (the sound of a video clip) slip along; stops at the start and the end of the file. Use it to show a better moment in a cutaway of the same length.',
+    inputSchema: object({ event_ids: S.ids('Clips (video or audio with a file, not pictures, text or shapes)'), seconds: S.num('Source shift in seconds') }, ['event_ids', 'seconds']),
+    run: (a) => {
+      const ids = eventIds(a)
+      const seconds = num(a, 'seconds', { min: -86_400, max: 86_400 })
+      if (A.slipTargets(ids).length === 0) throw new ToolError('None of these events is a clip with a duration (pictures, text and shapes have nothing to slip)')
+      const shift = A.slipEvents(ids, secondsToFlicks(seconds))
+      if (shift === 0) return 'Nothing moved: the clip already starts or ends with its file in that direction'
+      const limited = Math.abs(shift - secondsToFlicks(seconds)) > frameFlicks(useEditor.getState().project.settings.frameRate) ? ' (stopped at the edge of the file)' : ''
+      return `Slipped by ${sec(shift)} s${limited}`
+    }
+  },
+  {
     name: 'set_volume',
     title: 'Clip volume',
     description:
@@ -1266,6 +1366,42 @@ const TOOLS: Tool[] = [
       const changed = A.setEventGain(ids, dbToGain(db))
       if (changed === 0) throw new ToolError('None of these events is an audio event with sound (video clips have a grouped audio event)')
       return `Volume ${formatGain(dbToGain(db))} on ${changed} audio event(s)`
+    }
+  },
+  {
+    name: 'set_volume_envelope',
+    title: 'Volume envelope',
+    description:
+      'Draws the volume of audio events over time (the yellow envelope line in the timeline): points at timeline seconds with a level in dB (0 = as recorded, -60 = silent, up to +6), joined by straight lines; before the first and after the last point the level stays. ' +
+      'Use it to lower music under one sentence, swell a sound in, or bring one word up; a fixed level for the whole clip is set_volume. It replaces any envelope (Auto Ducking writes one too); points=[] removes it. ' +
+      'For a video clip pass the clip: its grouped audio gets the envelope. get_project lists envelopes as volumeEnvelope.',
+    inputSchema: object(
+      {
+        event_ids: S.ids('Audio events, or video clips (their grouped sound)'),
+        points: {
+          type: 'array',
+          description: 'Envelope points; [] removes the envelope',
+          items: {
+            type: 'object',
+            properties: { time: S.num('Timeline seconds'), volume_db: S.num('dB: 0 = unchanged, -60 = silent, at most +6') },
+            required: ['time', 'volume_db']
+          }
+        }
+      },
+      ['event_ids', 'points']
+    ),
+    run: (a) => {
+      const ids = eventIds(a)
+      if (!Array.isArray(a.points)) throw new ToolError('"points" must be a list of { time, volume_db }')
+      const points = a.points.map((p) => {
+        const point = (p && typeof p === 'object' ? p : {}) as Args
+        return { time: secondsToFlicks(num(point, 'time', { min: 0 })), gain: dbToGain(num(point, 'volume_db', { min: -60, max: 6 })) }
+      })
+      const changed = A.setVolumeEnvelope(ids, points)
+      if (changed === 0) throw new ToolError('None of these events is (or is grouped with) an audio event with sound')
+      return points.length
+        ? `Volume envelope with ${points.length} point(s) on ${changed} audio event(s)`
+        : `Volume envelope removed from ${changed} audio event(s)`
     }
   },
   {
@@ -1901,6 +2037,21 @@ const TOOLS: Tool[] = [
         })
       }
       return 'Marker added'
+    }
+  },
+  {
+    name: 'youtube_chapters',
+    title: 'YouTube chapters',
+    readOnly: true,
+    description:
+      'The chapter list for the YouTube description, made from the timeline markers ("0:00 Intro" lines; markers named with add_marker label become the titles, a list not starting at 0 gets "Intro" there). ' +
+      'Also says what would keep YouTube from showing chapters (fewer than 3, one shorter than 10 s, unnamed markers). To make chapters: add_marker at each topic change with a short title, then call this. copy=true puts the list on the clipboard for the user.',
+    inputSchema: object({ copy: S.bool('Also put the list on the clipboard (default false)') }),
+    run: async (a) => {
+      const { project } = useEditor.getState()
+      const list = youtubeChapters(project.markers, projectEnd(project))
+      if (bool(a, 'copy', false) && project.markers.length > 0) await A.copyChapters()
+      return { text: list.text, chapters: list.chapters.map((c) => ({ time: c.time, title: c.title })), problems: list.problems }
     }
   },
   {

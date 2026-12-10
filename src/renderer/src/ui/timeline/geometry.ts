@@ -1,6 +1,7 @@
 import { FLICKS_PER_SECOND, type Flicks } from '../../core/time'
 import type { ViewState } from '../../core/store'
 import type { Track } from '../../core/types'
+import { envelopeFraction } from '../../core/volume'
 
 export const MARKER_BAR_H = 18
 export const RULER_H = 26
@@ -14,6 +15,8 @@ export const FADE_HANDLE_PX = 7
 export const FADE_ZONE_H = 12
 /** Grab distance of the volume line of audio events, in px. */
 export const GAIN_GRAB_PX = 4
+/** Grab distance of a volume envelope point, in px. */
+export const ENVELOPE_POINT_PX = 5
 export const SNAP_PX = 8
 /** Empty space below the last track (drop target for new tracks). */
 export const TRACKS_TAIL_PX = 140
@@ -41,6 +44,15 @@ const gainSpan = (h: number): number => Math.max(1, h - eventHeadH(h) - 2)
  * the header (as recorded, opaque), 1 near the bottom edge (silent, transparent).
  */
 export const levelLineY = (h: number, fraction: number): number => eventHeadH(h) + fraction * gainSpan(h)
+
+/**
+ * Where the level line is drawn and grabbed: `levelLineY`, but at least 1 px
+ * under the header, so at full level it shows just below it instead of on its edge.
+ */
+export const levelLineShownY = (h: number, fraction: number): number => Math.max(levelLineY(h, fraction), eventHeadH(h) + 1)
+
+/** Height of a volume envelope at `gain` in an event box `h` px tall: y from the box's top edge (0 dB about 30 % down the body). */
+export const envelopeY = (h: number, gain: number): number => levelLineY(h, envelopeFraction(gain))
 
 /** Fraction of the body that `dy` px cover (for relative and slowed drags). */
 export const gainFractionPerPx = (h: number): number => 1 / gainSpan(h)

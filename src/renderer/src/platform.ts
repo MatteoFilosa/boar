@@ -94,6 +94,8 @@ export interface BoarBridge {
   /** Converted copies of camcorder files (media/convert.ts) in the app's folder, written like proxies. */
   findConverted(source: string): Promise<string | null>
   createConverted(source: string): Promise<number>
+  /** Starts a voice-over take in the app's Recordings folder (`name` without extension); written with writeProxy, finished with finishProxy (returns its path). */
+  createRecording(name: string): Promise<number>
   /** Progress on the taskbar button: 0..1, above 1 indeterminate, below 0 hidden. */
   setProgress(value: number): void
   /** Media library folders picked by the user (Explorer tab). */
@@ -108,6 +110,8 @@ export interface BoarBridge {
   clipboardImage(): Promise<string | null>
   /** Puts a PNG image on the system clipboard (Copy Snapshot). */
   copyImage(png: Uint8Array): Promise<void>
+  /** Puts plain text on the system clipboard (works while the window is not focused, unlike navigator.clipboard). */
+  copyText(text: string): Promise<void>
   /** Writes a dropped file that has no path (dragged out of a web page) to the app's media folder; returns its path. */
   keepMediaFile(name: string, data: Uint8Array): Promise<string>
   /** Caption translation models (src/main/translate.ts): language pairs like 'it-en' and whether they are on disk. */

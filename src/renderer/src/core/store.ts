@@ -72,6 +72,14 @@ export interface EditorOptions {
   celebrations: boolean
   /** Translate Captions: the language chosen last. */
   translateTo: string
+  /** Export Captions: the subtitle format chosen last. */
+  captionFormat: 'srt' | 'vtt'
+  /** Record Voice-over: the microphone ('' = the system default). */
+  recordDevice: string
+  /** Record Voice-over: three seconds of count-in before the timeline plays. */
+  recordCountIn: boolean
+  /** Record Voice-over: the timeline plays silent while recording (no headphones). */
+  recordMuted: boolean
 }
 
 const DEFAULT_OPTIONS: EditorOptions = {
@@ -102,7 +110,11 @@ const DEFAULT_OPTIONS: EditorOptions = {
   uiScale: 1,
   linkedCaptions: true,
   celebrations: true,
-  translateTo: 'en'
+  translateTo: 'en',
+  captionFormat: 'srt',
+  recordDevice: '',
+  recordCountIn: true,
+  recordMuted: false
 }
 
 const OPTIONS_KEY = 'boar.options'
@@ -145,6 +157,10 @@ export type Dialog =
   | { kind: 'reverse' }
   /** Translate Captions; `trackId`: the caption track to start with. */
   | { kind: 'translate'; trackId?: string }
+  /** Export Captions as a subtitle file; `trackId`: the caption track to start with. */
+  | { kind: 'exportCaptions'; trackId?: string }
+  /** Record Voice-over (floating window). */
+  | { kind: 'record' }
   | { kind: 'autoZoom' }
   | { kind: 'agents' }
   | { kind: 'saveSfx'; eventId: string }

@@ -48,3 +48,22 @@ export const levelFromLineFraction = (kind: TrackKind, fraction: number): number
 /** The level as the user reads it: "-6.0 dB" for sound, "opacity 50 %" for pictures. */
 export const formatLevel = (kind: TrackKind, gain: number): string =>
   kind === 'audio' ? formatGain(gain) : `opacity ${formatOpacity(gain)}`
+
+// Volume envelopes: points on an audio event (source time, linear gain) drawn
+// as a yellow line in its body, edited by hand (V or the event menu) or
+// written by Auto Ducking. They reach +6 dB, so 0 dB sits below the level line.
+
+/** Highest gain of an envelope point (+6 dB). */
+export const ENVELOPE_MAX_GAIN = 2
+
+/** Where an envelope point sits in the event body, 0 (top, +6 dB) to 1 (bottom, silence); 0 dB is about 30 % down. */
+export const envelopeFraction = (gain: number): number => 1 - Math.sqrt(clamp01(gain / ENVELOPE_MAX_GAIN))
+
+/** The envelope gain at a height in the event body (inverse of `envelopeFraction`). */
+export const envelopeFromFraction = (fraction: number): number => ENVELOPE_MAX_GAIN * (1 - clamp01(fraction)) ** 2
+
+/** An envelope gain kept between silence and +6 dB; levels within 0.05 dB of 0 dB snap to it. */
+export function clampEnvelopeGain(gain: number): number {
+  const g = Math.min(ENVELOPE_MAX_GAIN, Math.max(0, Number.isFinite(gain) ? gain : 1))
+  return Math.abs(gainToDb(g)) < 0.05 ? 1 : g
+}

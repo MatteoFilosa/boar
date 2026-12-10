@@ -11,6 +11,7 @@ import { stepInterfaceScale } from './interfaceScale'
 import { reverseEvents } from '../engine/reverse'
 import { pasteEvents } from './windowLink'
 import { copySnapshot, saveSnapshot } from '../engine/snapshot'
+import { openCaptionFileDialog } from '../engine/captionFiles'
 
 /**
  * Ctrl+V: an image on the system clipboard (a screenshot, "Copy image" in the
@@ -39,6 +40,7 @@ export const commands = {
   // The status line says when it fails.
   saveSnapshot: (): void => void saveSnapshot().catch(() => undefined),
   copySnapshot: (): void => void copySnapshot().catch(() => undefined),
+  copyChapters: (): void => void A.copyChapters().catch((err: unknown) => A.setStatus(`Copy failed: ${err instanceof Error ? err.message : String(err)}`)),
   render: (): void => {
     getEngine().pause()
     A.openDialog({ kind: 'render' })
@@ -79,6 +81,7 @@ export const commands = {
   addVideoTrack: (): void => A.addTrack('video'),
   addAudioTrack: (): void => A.addTrack('audio'),
   addMarker: A.addMarkerAtCursor,
+  volumeEnvelope: (): void => void A.toggleVolumeEnvelope(useEditor.getState().selection),
   panCrop: (): void => A.openPanCrop(),
   insertText: (): void => void A.addTextEvent('title', useEditor.getState().cursor),
   insertRectangle: (): void => void A.addShapeEvent('rectangle', useEditor.getState().cursor),
@@ -109,6 +112,8 @@ export const commands = {
   highlightKeywords: (): void => void A.enhanceCaptions('emphasis'),
   addEmoji: (): void => void A.enhanceCaptions('emoji'),
   translateCaptions: (): void => A.openDialog({ kind: 'translate' }),
+  exportCaptions: (): void => A.openDialog({ kind: 'exportCaptions' }),
+  importCaptions: (): void => openCaptionFileDialog(),
   autoZoom: (): void => {
     getEngine().pause()
     A.openDialog({ kind: 'autoZoom' })
@@ -118,6 +123,7 @@ export const commands = {
     getEngine().pause()
     A.openDialog({ kind: 'ducking' })
   },
+  recordVoice: (): void => A.openDialog({ kind: 'record' }),
   captions: (): void => {
     getEngine().pause()
     A.openDialog({ kind: 'captions' })

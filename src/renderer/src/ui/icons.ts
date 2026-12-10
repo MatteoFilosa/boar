@@ -67,7 +67,12 @@ import {
   Bot,
   Circle,
   MoveUpRight,
-  AppWindow
+  AppWindow,
+  ListVideo,
+  FileDown,
+  Subtitles,
+  Spline,
+  Mic
 } from 'lucide-react'
 import type { CommandId } from './commands'
 
@@ -82,6 +87,9 @@ export const COMMAND_ICONS: Partial<Record<CommandId, LucideIcon>> = {
   properties: Settings,
   saveSnapshot: ImageDown,
   copySnapshot: ClipboardCopy,
+  copyChapters: ListVideo,
+  exportCaptions: FileDown,
+  importCaptions: Subtitles,
   render: Clapperboard,
   undo: Undo2,
   redo: Redo2,
@@ -116,6 +124,7 @@ export const COMMAND_ICONS: Partial<Record<CommandId, LucideIcon>> = {
   insertEllipse: Circle,
   insertArrow: MoveUpRight,
   captions: Captions,
+  recordVoice: Mic,
   editText: TextCursorInput,
   mask: CircleDashed,
   fillFrame: Maximize,
@@ -143,6 +152,7 @@ export const COMMAND_ICONS: Partial<Record<CommandId, LucideIcon>> = {
   saveSoundEffect: BookmarkPlus,
   removeSilences: ScissorsLineDashed,
   autoDucking: ChartNoAxesColumnDecreasing,
+  volumeEnvelope: Spline,
   autoReframe: ScanFace,
   autoZoom: ZoomIn,
   blurredBackground: Layers,

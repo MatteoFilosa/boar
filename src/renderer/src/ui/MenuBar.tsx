@@ -39,6 +39,7 @@ function useMenus(): Menu[] {
   const canRedo = useEditor((s) => s.future.length > 0)
   const hasSelection = useEditor((s) => s.selection.length > 0)
   const hasTimeSelection = useEditor((s) => s.timeSelection !== null)
+  const hasMarkers = useEditor((s) => s.project.markers.length > 0)
   const recent = useRecentProjects((s) => s.list)
   const quality = (q: PreviewQuality, label: string): Item => ({
     label,
@@ -74,10 +75,13 @@ function useMenus(): Menu[] {
         { label: 'Save As...', command: 'saveProjectAs' },
         'separator',
         { label: 'Import Media...', command: 'importMedia' },
+        { label: 'Import Captions (SRT, VTT)...', command: 'importCaptions' },
         ...(options.linkDownloads ? [{ label: 'Download from Link...', command: 'youtube' } as Item] : []),
         { label: 'Render As...', command: 'render' },
         { label: 'Save Snapshot to File...', command: 'saveSnapshot' },
         { label: 'Copy Snapshot to Clipboard', command: 'copySnapshot' },
+        { label: 'Export Captions (SRT, VTT)...', command: 'exportCaptions' },
+        { label: 'Copy Markers as YouTube Chapters', command: 'copyChapters', disabled: !hasMarkers },
         'separator',
         { label: 'Properties...', command: 'properties' }
       ]
@@ -155,6 +159,7 @@ function useMenus(): Menu[] {
         { label: 'Audio Track', command: 'addAudioTrack' },
         'separator',
         { label: 'Marker', command: 'addMarker' },
+        { label: 'Voice-over (record from the microphone)...', command: 'recordVoice' },
         { label: 'Text Media', command: 'insertText' },
         { label: 'Rectangle', command: 'insertRectangle' },
         { label: 'Ellipse', command: 'insertEllipse' },
@@ -181,11 +186,13 @@ function useMenus(): Menu[] {
         'separator',
         { label: 'Save as Sound Effect...', command: 'saveSoundEffect', disabled: !hasSelection },
         { label: 'Remove Silences (jump cuts)...', command: 'removeSilences', disabled: !hasSelection },
+        { label: 'Volume Envelope (draw the level)', command: 'volumeEnvelope', disabled: !hasSelection },
         { label: 'Auto Ducking (music under voice)...', command: 'autoDucking' },
         { label: 'Generate Captions (Whisper)...', command: 'captions' },
         { label: 'Highlight Key Words in Captions', command: 'highlightKeywords' },
         { label: 'Add Emoji to Captions', command: 'addEmoji' },
         { label: 'Translate Captions...', command: 'translateCaptions' },
+        { label: 'Export Captions (SRT, VTT)...', command: 'exportCaptions' },
         { label: 'Auto Reframe 9:16 (follow the face)...', command: 'autoReframe' },
         { label: 'Auto Zoom (punch-in on talking heads)...', command: 'autoZoom' },
         { label: 'Remove Background (AI)', command: 'removeBackground', disabled: !hasSelection }

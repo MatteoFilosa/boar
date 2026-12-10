@@ -238,7 +238,7 @@ function createWindow(project: string | null = null): void {
 // Render output files
 // The renderer may only write to files the user picked in a save dialog.
 
-/** Render As (and Save Snapshot) file types by extension: the save dialog's filter and the folder it opens in. */
+/** Render As (and Save Snapshot, Export Captions) file types by extension: the save dialog's filter and the folder it opens in. */
 const RENDER_TYPES: Record<string, { name: string; folder: 'videos' | 'music' | 'pictures'; title?: string }> = {
   mp4: { name: 'MP4 video', folder: 'videos' },
   png: { name: 'PNG image', folder: 'pictures', title: 'Save Snapshot' },
@@ -247,7 +247,9 @@ const RENDER_TYPES: Record<string, { name: string; folder: 'videos' | 'music' | 
   wav: { name: 'WAV audio', folder: 'music' },
   flac: { name: 'FLAC audio', folder: 'music' },
   m4a: { name: 'M4A audio', folder: 'music' },
-  ogg: { name: 'OGG audio', folder: 'music' }
+  ogg: { name: 'OGG audio', folder: 'music' },
+  srt: { name: 'SubRip subtitles', folder: 'videos', title: 'Export Captions' },
+  vtt: { name: 'WebVTT subtitles', folder: 'videos', title: 'Export Captions' }
 }
 
 const userChosenPaths = new Set<string>()

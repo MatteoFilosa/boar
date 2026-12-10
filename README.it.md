@@ -40,6 +40,8 @@
 - Timeline multitraccia: trascina i media da Project Media o da Esplora file; video e audio di una clip restano raggruppati. Trascinando vicino al bordo sinistro o destro la timeline scorre; trascinando una clip sotto l'ultima traccia se ne crea una nuova per lei. Le immagini trascinate da una pagina web restano nel progetto; le GIF animate (e le WebP/PNG animate) si muovono sulla timeline, in loop. La rotella fa zoom attorno al cursore; `Ctrl+Shift++` / `Ctrl+Shift+-` rendono tutte le tracce più alte o più basse.
 - Trim dai bordi, **fade dagli angoli** dell'evento (curve Fast, Linear, Slow, Smooth, Sharp), crossfade automatico sovrapponendo due eventi.
 - **Volume e opacità della clip**: trascina in giù la linea appena sotto l'intestazione di un evento per abbassare l'audio di quella clip (la forma d'onda si riduce con lei) o, su video, immagini, testi e forme, per renderla trasparente; in su per rialzarla. `Shift` per piccoli passi, doppio clic per tornare al valore pieno (0 dB, 100 %). Con più clip selezionate si muovono tutte.
+- **Inviluppo del volume** (`V`, o clic destro su una clip): una linea gialla dentro la clip disegna il suo volume nel tempo. Doppio clic sulla linea per aggiungere un punto, trascina i punti in su e in giù (fino a +6 dB) e lungo la clip, clic destro su uno per eliminarlo: abbassi la musica sotto una frase, fai crescere un suono, alzi una parola detta piano. Auto Ducking disegna la stessa linea.
+- **Slip** (`Alt` + trascina una clip): la clip resta dov'è e la parte del file che riproduce le scorre sotto, per scegliere un momento migliore della stessa durata.
 - **Selezione temporale**: trascina sul righello per lavorare su una porzione: split, elimina, trim, play e render solo di quella parte.
 - **Auto Ripple** (`Ctrl+L`): eliminando, tagliando o incollando i buchi si chiudono da soli, sulle tracce interessate o su tutte; spostando un evento o trascinandone un bordo si sposta anche quello che viene dopo.
 - **Velocità**: `Ctrl` + trascina un bordo per accelerare o rallentare (0.25x–4x, l'audio mantiene l'intonazione).
@@ -47,7 +49,7 @@
 - **Video delle videocamere** (.mpg, .mod, .vob delle videocamere che registrano in definizione standard su DVD, hard disk o scheda di memoria: video MPEG-2 o MPEG-1 con audio AC-3): Boar li decodifica da solo e ne crea una copia modificabile quando li importi. Ogni semiquadro diventa un fotogramma intero (50 o 60 al secondo, movimento fluido come è stato ripreso, senza righe) e i pixel diventano quadrati, così il 16:9 mantiene le proporzioni giuste. La copia resta sul tuo PC (crearla richiede circa metà della durata della clip, sulla scheda video) e il progetto ricorda il file originale, così una copia mancante viene rifatta.
 - **Paste Event Attributes** (`Ctrl+Shift+V`): copi un evento e dai il suo aspetto a quelli selezionati: Video e Audio FX, Pan/Crop, maschera, livello o volume e stile del testo. *Selectively Paste Event Attributes* ti fa scegliere cosa.
 - **Strumento di selezione** (toolbar o `Ctrl+D`): trascina un rettangolo tratteggiato ovunque, anche sopra gli eventi, per selezionarne tanti insieme senza spostarli (`Shift` aggiunge, `Ctrl` alterna).
-- Split, gruppi, marker, snapping, quantizzazione ai frame, menu contestuali e 200 livelli di annulla.
+- Split, gruppi, marker (doppio clic su uno per dargli un nome), snapping, quantizzazione ai frame, menu contestuali e 200 livelli di annulla.
 - **Salvataggio automatico**: finché ci sono modifiche non salvate Boar tiene una copia del progetto sul tuo PC. Se si chiude senza salvare (un crash, la corrente che salta), al successivo avvio ti propone di recuperarle.
 - **Anteprima a schermo intero** (`F`): rivedi il montaggio senza distrazioni, con barra di avanzamento e marker al volo (`M`).
 - **Ricerca comandi** (`Ctrl+F`): scrivi quello che ti serve ("export", "subtitles", "blur") per trovare e lanciare qualsiasi comando dei menu, opzione, pannello, effetto o titolo.
@@ -66,6 +68,7 @@
 - **Sottotitoli automatici parola per parola** con Whisper, in locale: karaoke, box sulla parola, parole che compaiono, una parola alla volta, sottotitoli classici. Per tutta la timeline (anche una clip tagliata in tanti pezzi), per le clip selezionate o per la selezione temporale. I sottotitoli seguono il montaggio: se poi tagli, accorci, sposti o elimini le clip, si spostano, si accorciano o spariscono con le loro parole (*Options › Captions Follow Clip Edits*).
 - **Montaggio dal testo** (tab *Transcript*): il parlato diventa testo; selezioni le parole, premi `Canc` e il video si taglia. Un pulsante seleziona ehm, uhm e parole ripetute; un altro accorcia le pause lunghe. Doppio clic su una parola capita male (o seleziona le parole e premi `Invio`) per correggerla: cambiano anche i sottotitoli fatti da quelle parole.
 - Parole chiave evidenziate (`*parola*` nel testo, o in automatico) ed emoji sulle parole a tema.
+- **File di sottotitoli**: *File › Export Captions* salva una traccia di sottotitoli in SubRip (.srt) o WebVTT (.vtt), da caricare insieme al video così chi guarda può attivarli (ogni traccia tradotta è una lingua in più). I file SRT e VTT che importi o trascini sulla timeline diventano sottotitoli su una traccia loro, con i loro tempi.
 - **Traduzione dei sottotitoli** (menu *Tools* o clic destro su un sottotitolo): inglese, italiano, francese, spagnolo e tedesco, sul tuo PC. La traduzione va su una traccia sua ("Captions (EN)") con lo stesso stile e gli stessi tempi, e le altre tracce di sottotitoli vengono silenziate: togli il muto a una traccia per cambiare lingua. Un agente AI collegato via MCP può scrivere la traduzione da sé.
 - 24 preset di testo, tra cui titolo d'aggancio in alto e progress bar; oltre 30 font inclusi; animazioni di entrata e uscita.
 - **Forme per indicare le cose** (scheda *Generators* o menu *Insert*): rettangolo, ellisse e freccia, rosse di partenza, con contorno, riempimento, angoli arrotondati, ombra e un'animazione che le disegna sullo schermo. Si ridimensionano liberamente da ogni lato o angolo; la freccia si punta trascinandone le estremità. *Solid Color* riempie il fotogramma di un solo colore.
@@ -76,6 +79,7 @@
 - **Volume uniforme**: l'export è normalizzato a −14 LUFS (o −16, −23), con limiter sui picchi.
 - **Riduzione del rumore con AI** in locale, noise gate, equalizzatore a 10 bande, compressore, riverbero, eco, pitch e altri effetti.
 - **Rimozione silenzi** (jump cut): le pause da tagliare compaiono in rosso sulla timeline mentre regoli. **Auto Ducking**: la musica si abbassa quando qualcuno parla.
+- **Registrazione della voce fuori campo** (*Insert › Voice-over*): la timeline suona dal cursore mentre parli al microfono, e la ripresa finisce su una traccia "Voice-over" proprio dove hai sentito ciò su cui stavi parlando. Conto alla rovescia, indicatore di livello e scelta del microfono; le riprese restano sul tuo PC come file WAV.
 - Mixer con volume, pan, mute e solo per traccia, meter master.
 
 ### Effetti, transizioni, export
@@ -88,6 +92,7 @@
 - **Render As** in MP4 (H.264, HEVC, AV1, VP9): scegli chi codifica, la scheda video (NVENC, Quick Sync, AMF, VideoToolbox) o il processore, e l'audio (AAC o Opus). L'anteprima e l'export usano lo stesso motore: quello che vedi è quello che esporti. Se l'encoder o il decoder della scheda video smette di rispondere a metà render, Boar lo fa ripartire in un altro modo (un altro controllo del bitrate, poi il processore) invece di restare bloccato.
 - Render **solo audio** in MP3, WAV, FLAC, M4A (AAC) o OGG (Opus): tutto il mix o una sola traccia audio, con gli stessi livelli di loudness dei video.
 - Render in **GIF animata**: dimensione, frame rate e colori a scelta, in loop; con una selezione temporale diventa un breve loop di qualsiasi momento.
+- **Capitoli YouTube** (*File › Copy Markers as YouTube Chapters*, o clic destro sul righello): i marker diventano l'elenco dei capitoli per la descrizione del video, controllato con le regole di YouTube (primo capitolo a 0:00, almeno tre, ognuno di almeno 10 secondi).
 - **Save Snapshot to File** e **Copy Snapshot to Clipboard** (i pulsanti accanto all'ingranaggio sopra l'anteprima, o *File*): il fotogramma al cursore in PNG alla dimensione piena del progetto, calcolato come l'export dai media originali, salvato in un file o copiato negli appunti.
 
 ## Installazione
@@ -157,7 +162,7 @@ Gli assistenti e gli agenti AI compatibili con MCP (app desktop, agenti di codin
 
 Serve l'app dell'assistente: gli strumenti sul tuo PC non funzionano da una pagina web. Se una chat nuova risponde che non conosce Boar, ha cercato gli strumenti prima che fossero caricati: rimanda il messaggio, oppure parti dal prompt *edit_in_boar*. Gli agenti avviati prima di Boar vedono comunque i suoi strumenti, e se Boar è chiuso il primo strumento usato lo apre (copie installate).
 
-L'agente legge la timeline e le trascrizioni, guarda i frame e fa le modifiche: taglia e riordina il parlato, aggiunge sottotitoli, effetti e titoli, muove e zooma dentro l'inquadratura con i keyframe di Pan/Crop, manda le clip al contrario, e mette sulla timeline immagini, video ed effetti sonori della tua libreria (sopra chi parla con un effetto pop, o a tutto schermo). Per un voiceover sopra registrazioni lunghe può sfogliare file non ancora importati (fotogrammi sparsi lungo il file, durate), trasformare ore di registrazione dello schermo in pochi secondi di timelapse, fermare un fotogramma per spiegarlo, mettere in risalto un dettaglio o cerchiarlo con un riquadro o una freccia, e tenere la webcam in un angolo sopra le immagini. Ogni modifica si annulla con `Ctrl+Z` e la finestra mostra tutto quello che ha fatto. Può anche fare il render del risultato (video, GIF o solo audio): Boar ti chiede dove salvarlo. Video e audio restano sul tuo PC.
+L'agente legge la timeline e le trascrizioni, guarda i frame e fa le modifiche: taglia e riordina il parlato, aggiunge sottotitoli (e li salva come file di sottotitoli), effetti e titoli, disegna inviluppi del volume, scrive i capitoli YouTube, muove e zooma dentro l'inquadratura con i keyframe di Pan/Crop, manda le clip al contrario, e mette sulla timeline immagini, video ed effetti sonori della tua libreria (sopra chi parla con un effetto pop, o a tutto schermo). Per un voiceover sopra registrazioni lunghe può sfogliare file non ancora importati (fotogrammi sparsi lungo il file, durate), trasformare ore di registrazione dello schermo in pochi secondi di timelapse, fermare un fotogramma per spiegarlo, mettere in risalto un dettaglio o cerchiarlo con un riquadro o una freccia, e tenere la webcam in un angolo sopra le immagini. Ogni modifica si annulla con `Ctrl+Z` e la finestra mostra tutto quello che ha fatto. Può anche fare il render del risultato (video, GIF o solo audio): Boar ti chiede dove salvarlo. Video e audio restano sul tuo PC.
 
 ## Temi
 
@@ -209,6 +214,8 @@ Le idee che rendono più veloce il montaggio di tutti i giorni di video parlati,
 | `Ctrl+T` | tieni solo la selezione temporale |
 | `Ctrl+L` | Auto Ripple |
 | `Ctrl` + trascina un bordo | cambia velocità |
+| `Alt` + trascina una clip | slip: la clip resta ferma, il contenuto scorre |
+| `V` | inviluppo del volume sull'audio selezionato (aggiungi / togli) |
 | `Ctrl+Z` / `Ctrl+Y` | annulla / ripeti |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | copia / taglia / incolla (anche immagini dagli appunti); gli eventi copiati in una finestra si incollano in un'altra, con i loro file. Trascinare eventi o elementi di Project Media sopra un'altra finestra di Boar li copia lì |
 | `Ctrl+Shift+V` | incolla gli attributi dell'evento copiato (FX, Pan/Crop, maschera, livello, stile del testo) sugli eventi selezionati |

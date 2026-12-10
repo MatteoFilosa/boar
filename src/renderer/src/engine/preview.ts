@@ -363,6 +363,41 @@ class PreviewEngine {
     this.play()
   }
 
+  /**
+   * While a voice-over take records: playback goes on past the end of the
+   * project and the loop region (the take keeps going), and `muted` silences
+   * what plays (for a microphone near the speakers).
+   */
+  private recordingTake: { muted: boolean } | null = null
+
+  /** Plays from the cursor for a voice-over take (see `recordingTake`). */
+  playForTake(muted: boolean): void {
+    if (useEditor.getState().playing) this.pause()
+    this.recordingTake = { muted }
+    if (muted) this.setMasterDb(-120)
+    const graph = this.ensureAudio()
+    void graph.ctx.resume()
+    const start = useEditor.getState().cursor
+    this.returnTo = start
+    this.playStartTime = start
+    this.playStartWall = performance.now()
+    this.clockJumped()
+    useEditor.setState({ playing: true, cursor: start })
+  }
+
+  /** The take ended: playback stops where it is, the sound comes back. */
+  endTake(): void {
+    const take = this.recordingTake
+    this.recordingTake = null
+    if (take?.muted) this.setMasterDb(useEditor.getState().options.masterDb)
+    this.pause()
+  }
+
+  /** Timeline time heard at `wall` (performance.now ms) while playing. */
+  timelineTimeAt(wall: number): Flicks {
+    return this.playStartTime + secondsToFlicks((wall - this.playStartWall) / 1000)
+  }
+
   setMasterDb(db: number): void {
     if (this.audio) this.audio.master.gain.setTargetAtTime(dbToGain(db), this.audio.ctx.currentTime, 0.02)
   }
@@ -379,7 +414,7 @@ class PreviewEngine {
     if (s.playing) {
       t = this.playStartTime + secondsToFlicks((performance.now() - this.playStartWall) / 1000)
       const range = this.playbackRange()
-      if (t >= range.end) {
+      if (t >= range.end && !this.recordingTake) {
         if (s.options.loop && range.end > range.start) {
           t = range.start
           this.playStartTime = range.start

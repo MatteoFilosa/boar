@@ -1,7 +1,7 @@
 import { TRACK_COLORS } from '../../core/actions'
 import { mediaById, type EditorState, type ViewState } from '../../core/store'
-import { crossfadeIn, crossfadeOut, eventEnd, eventsOnTrack, isGenerated } from '../../core/timeline'
-import { type FrameRate, flicksToSeconds, formatTimecode, fps, frameFlicks, secondsToFlicks } from '../../core/time'
+import { crossfadeIn, crossfadeOut, envelopeAt, eventEnd, eventsOnTrack, isGenerated } from '../../core/timeline'
+import { FLICKS_PER_SECOND, type Flicks, type FrameRate, flicksToSeconds, formatTimecode, fps, frameFlicks, secondsToFlicks } from '../../core/time'
 import type { MediaItem, TimelineEvent } from '../../core/types'
 import { type FadeCurve, fadeShape, formatRate } from '../../core/fades'
 import { formatLevel, levelLineFraction } from '../../core/volume'
@@ -11,7 +11,9 @@ import {
   type TrackLayout,
   eventHeadH,
   flicksToPx,
-  levelLineY,
+  levelLineShownY,
+  envelopeY,
+  pxToFlicks,
   panCropButton,
   fxButton,
   timeToX,
@@ -337,8 +339,8 @@ function drawEvent(
   if (e.fadeIn > xIn) drawFade(ctx, x, y, w, h, flicksToPx(e.fadeIn, view), 'in', e.fadeInCurve)
   if (e.fadeOut > xOut) drawFade(ctx, x, y, w, h, flicksToPx(e.fadeOut, view), 'out', e.fadeOutCurve)
   if (e.rate !== 1) drawRateMark(ctx, x0, x1, y + headH, e.rate)
-  if (e.envelope.length > 0) drawEnvelope(ctx, e, x, y + headH, h - headH, x0, x1, view)
-  if (e.gain !== 1 && (e.kind === 'video' || media)) drawLevelLine(ctx, x0, x1, y + levelLineY(h, levelLineFraction(e.kind, e.gain)))
+  if (e.kind === 'audio' && e.envelope.length > 0) drawEnvelope(ctx, e, x, y, h, x0, x1, view)
+  if (e.kind === 'video' || media) drawLevelLine(ctx, x0, x1, y + levelLineShownY(h, levelLineFraction(e.kind, e.gain)))
 
   ctx.fillStyle = C.text
   ctx.font = FONT
@@ -457,34 +459,41 @@ function drawTransitions(ctx: CanvasRenderingContext2D, tags: TransitionTag[], r
   ctx.restore()
 }
 
-/** Volume envelope (Auto Ducking): a yellow line, 0 dB at the top of the body, -36 dB at the bottom. */
-function drawEnvelope(
-  ctx: CanvasRenderingContext2D,
-  e: TimelineEvent,
-  x: number,
-  top: number,
-  h: number,
-  x0: number,
-  x1: number,
-  view: EditorState['view']
-): void {
-  const yOf = (gain: number): number => {
-    const db = gain <= 0 ? -60 : 20 * Math.log10(gain)
-    return top + 2 + Math.min(1, Math.max(0, -db / 36)) * (h - 4)
-  }
+const ENVELOPE_COLOR = '#ffcf3f'
+
+/**
+ * Volume envelope (drawn by hand or by Auto Ducking): a yellow line over the
+ * body of an event box `h` px tall at `y`, with a handle on each point. +6 dB
+ * at the top of the body, 0 dB about 30 % down, silence at the bottom.
+ */
+function drawEnvelope(ctx: CanvasRenderingContext2D, e: TimelineEvent, x: number, y: number, h: number, x0: number, x1: number, view: ViewState): void {
+  const yOf = (gain: number): number => y + envelopeY(h, gain)
+  const xOf = (time: Flicks): number => x + flicksToPx((time - e.offset) / e.rate, view)
+  const timeAt = (px: number): Flicks => e.offset + pxToFlicks(px - x, view) * e.rate
   ctx.save()
-  ctx.strokeStyle = '#ffcf3f'
-  ctx.lineWidth = 1.5
   ctx.beginPath()
-  const first = e.envelope[0]
-  ctx.moveTo(x0, yOf(first.gain))
+  ctx.moveTo(x0, yOf(envelopeAt(e.envelope, timeAt(x0))))
   for (const p of e.envelope) {
-    const px = x + flicksToPx((p.time - e.offset) / e.rate, view)
-    if (px < x0 - 2000 || px > x1 + 2000) continue
-    ctx.lineTo(Math.min(x1, Math.max(x0, px)), yOf(p.gain))
+    const px = xOf(p.time)
+    if (px > x0 && px < x1) ctx.lineTo(px, yOf(p.gain))
   }
-  ctx.lineTo(x1, yOf(e.envelope[e.envelope.length - 1].gain))
+  ctx.lineTo(x1, yOf(envelopeAt(e.envelope, timeAt(x1))))
+  ctx.strokeStyle = 'rgba(0,0,0,0.5)'
+  ctx.lineWidth = 3
   ctx.stroke()
+  ctx.strokeStyle = ENVELOPE_COLOR
+  ctx.lineWidth = 1.5
+  ctx.stroke()
+  for (const p of e.envelope) {
+    const px = Math.round(xOf(p.time))
+    if (px < x0 - 3 || px > x1 + 3) continue
+    const py = Math.round(yOf(p.gain))
+    ctx.fillStyle = ENVELOPE_COLOR
+    ctx.fillRect(px - 3, py - 3, 6, 6)
+    ctx.strokeStyle = 'rgba(0,0,0,0.75)'
+    ctx.lineWidth = 1
+    ctx.strokeRect(px - 3.5, py - 3.5, 7, 7)
+  }
   ctx.restore()
 }
 
@@ -528,7 +537,7 @@ function eventLabel(e: TimelineEvent, media: MediaItem | undefined): string {
   return parts.join('  ·  ')
 }
 
-/** The level line of an event that is not at full volume or opacity (dragged from just under the header). */
+/** The level line of an event, shown at full volume or opacity too so it is clear where to grab it. */
 function drawLevelLine(ctx: CanvasRenderingContext2D, x0: number, x1: number, y: number): void {
   const ly = Math.round(y) + 0.5
   ctx.save()
@@ -553,7 +562,8 @@ function drawRateMark(ctx: CanvasRenderingContext2D, x0: number, x1: number, y: 
   ctx.beginPath()
   const start = Math.floor(x0 / step) * step
   for (let px = start, i = 0; px <= x1 + step; px += step, i++) {
-    const py = y + 1.5 + (i % 2 ? 3 : 0)
+    // Below the level line, which lies just under the header at full level.
+    const py = y + 4.5 + (i % 2 ? 3 : 0)
     if (px === start) ctx.moveTo(px, py)
     else ctx.lineTo(px, py)
   }
@@ -688,6 +698,7 @@ function drawWaveform(
   const pps = view.pxPerSecond
   const fromPx = Math.floor(x0)
   const toPx = Math.ceil(x1)
+  const envelope = e.kind === 'audio' && e.envelope.length > 0
   for (let c = 0; c < lanes; c++) {
     const data = peaks.channels[c]
     const mid = top + laneH * (c + 0.5)
@@ -704,9 +715,10 @@ function drawWaveform(
       b1 = Math.min(data.length, b1)
       let peak = 0
       for (let b = b0; b < b1; b++) if (data[b] > peak) peak = data[b]
-      if (peak * gain < 0.003) continue
-      // The waveform follows the event volume, like the sound it stands for.
-      const half = Math.max(0.5, Math.min(amp, peak * gain * amp))
+      // The waveform follows the event volume and its envelope, like the sound it stands for.
+      const level = envelope ? gain * envelopeAt(e.envelope, s0 * FLICKS_PER_SECOND) : gain
+      if (peak * level < 0.003) continue
+      const half = Math.max(0.5, Math.min(amp, peak * level * amp))
       ctx.fillRect(px, mid - half, 1, half * 2)
     }
   }

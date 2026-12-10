@@ -56,6 +56,9 @@ mac:
   category: public.app-category.video
   identity: '-'
   hardenedRuntime: false
+  extendInfo:
+    # Record Voice-over asks for the microphone with this text.
+    NSMicrophoneUsageDescription: Boar records your voice over the timeline when you use Record Voice-over.
 dmg:
   artifactName: Boar-${version}-${arch}.dmg
 linux:

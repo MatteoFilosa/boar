@@ -40,6 +40,8 @@
 - Multitrack timeline: drag media from Project Media or from the Explorer; a clip's video and audio stay grouped. Dragging near the left or right edge scrolls the timeline; dragging a clip below the last track adds a new track for it. Images dragged in from a web page are kept with the project; animated GIFs (and animated WebP/PNG) play on the timeline, in a loop. The mouse wheel zooms around the cursor; `Ctrl+Shift++` / `Ctrl+Shift+-` make every track taller or shorter.
 - Trim from the edges, **fades from the event's top corners** (Fast, Linear, Slow, Smooth and Sharp curves), automatic crossfades by overlapping two events.
 - **Clip volume and opacity**: drag the line just under an event's header down to lower that clip's sound (its waveform shrinks with it) or, on video, pictures, text and shapes, to make it see-through; back up to raise it again. `Shift` for small steps, double-click to reset it (0 dB, 100 %). With several clips selected they all follow.
+- **Volume envelope** (`V`, or right-click a clip): a yellow line inside the clip draws its volume over time. Double-click the line to add a point, drag points up and down (up to +6 dB) and along the clip, right-click one to delete it: lower the music under one sentence, swell a sound in, bring a quiet word up. Auto Ducking draws the same line.
+- **Slip** (`Alt` + drag a clip): the clip stays where it is and the part of the file it plays slides under it, to pick a better moment of the same length.
 - **Time selection**: drag on the ruler to work on a portion: split, delete, trim, play and render just that part.
 - **Auto Ripple** (`Ctrl+L`): deleting, cutting or pasting closes the gaps by itself, on the affected tracks or on all of them; moving an event or dragging one of its edges moves what comes after it too.
 - **Speed**: `Ctrl` + drag an edge to speed up or slow down (0.25x–4x, audio keeps its pitch).
@@ -47,7 +49,7 @@
 - **Camcorder footage** (.mpg, .mod, .vob from cameras that record standard definition on a DVD, a hard disk or a memory card: MPEG-2 or MPEG-1 video with AC-3 sound): Boar decodes it itself and makes an editable copy when you import it. Each field becomes a whole frame (50 or 60 frames a second, motion as smooth as it was filmed, no combing) and the pixels become square, so 16:9 footage keeps its real proportions. The copy stays on your PC (about half the clip's length to make, on the graphics card) and the project remembers the original file, so a missing copy is made again.
 - **Paste Event Attributes** (`Ctrl+Shift+V`): copy an event and give its look to the selected ones: Video and Audio FX, Pan/Crop, mask, level or volume and text style. *Selectively Paste Event Attributes* lets you choose which.
 - **Selection edit tool** (toolbar or `Ctrl+D`): drag a dashed rectangle anywhere, over events too, to select many at once without moving them (`Shift` adds, `Ctrl` toggles).
-- Split, groups, markers, snapping, frame quantization, context menus and 200 undo levels.
+- Split, groups, markers (double-click one to name it), snapping, frame quantization, context menus and 200 undo levels.
 - **Autosave**: while there are unsaved changes Boar keeps a copy of the project on your PC. If it closes without saving (a crash, a power cut), it offers the changes back the next time it starts.
 - **Full screen preview** (`F`): review the edit without distractions, with a seek bar and markers on the fly (`M`).
 - **Command search** (`Ctrl+F`): type what you need ("export", "subtitles", "blur") to find and run any menu command, option, panel, effect or title.
@@ -66,6 +68,7 @@
 - **Automatic word-by-word captions** with Whisper, locally: karaoke, box on the spoken word, words popping in, one word at a time, classic subtitles. For the whole timeline (even a clip cut into many pieces), the selected clips or the time selection. Captions follow the edit: cut, trim, move or delete the clips afterwards and they move, shrink or go away with their words (*Options › Captions Follow Clip Edits*).
 - **Text-based editing** (*Transcript* tab): speech becomes text; select words, press `Delete` and the video is cut. One button selects ums, uhs and repeated words; another shortens long pauses. Double-click a misheard word (or select words and press `Enter`) to correct it: the captions made from it change too.
 - Highlighted keywords (`*word*` in the text, or automatic) and emoji on matching words.
+- **Subtitle files**: *File › Export Captions* saves a caption track as SubRip (.srt) or WebVTT (.vtt), to upload with the video so viewers can switch subtitles on (each translated track is one more language). SRT and VTT files you import or drop on the timeline become captions on a track of their own, with their timing.
 - **Translate Captions** (*Tools* menu or right-click a caption): English, Italian, French, Spanish and German, on your PC. The translation goes on its own track ("Captions (EN)") with the same style and timing, and the other caption tracks are muted: unmute a track to switch language. An AI agent connected through MCP can write the translation itself.
 - 24 text presets, including a hook title at the top and a progress bar; more than 30 bundled fonts; in and out animations.
 - **Shapes to point at things** (*Generators* tab or *Insert*): rectangle, ellipse and arrow, red to start with, with outline, fill, rounded corners, shadow and an animation that draws them on screen. Resize them freely from any side or corner; point an arrow by dragging its ends. *Solid Color* fills the frame with one color.
@@ -76,6 +79,7 @@
 - **Even loudness**: exports are normalized to −14 LUFS (or −16, −23), with a peak limiter.
 - **AI noise reduction**, locally; noise gate, 10-band equalizer, compressor, reverb, echo, pitch and more.
 - **Remove Silences** (jump cuts): the pauses to cut show in red on the timeline while you adjust. **Auto Ducking**: the music goes down when someone speaks.
+- **Record Voice-over** (*Insert › Voice-over*): the timeline plays from the cursor while you speak into the microphone, and the take lands on a "Voice-over" track right where you heard what you were talking over. Count-in, level meter and a choice of microphone; takes are kept on your PC as WAV files.
 - Mixer with volume, pan, mute and solo per track, master meters.
 
 ### Effects, transitions, export
@@ -88,6 +92,7 @@
 - **Render As** MP4 (H.264, HEVC, AV1, VP9): you choose who encodes, the graphics card (NVENC, Quick Sync, AMF, VideoToolbox) or the processor, and the audio (AAC or Opus). Preview and export use the same engine: what you see is what you export. If the graphics card's encoder or decoder stops answering in the middle of a render, Boar starts it again another way (another rate control, then the processor) instead of hanging.
 - **Sound only** renders to MP3, WAV, FLAC, M4A (AAC) or OGG (Opus): the whole mix or one audio track alone, with the same loudness targets as videos.
 - **Animated GIF** renders: size, frame rate and colors to choose, looping; with a time selection it makes a short loop of any moment.
+- **YouTube chapters** (*File › Copy Markers as YouTube Chapters*, or right-click the ruler): the markers become the chapter list for the video description, checked against YouTube's rules (first chapter at 0:00, at least three, each 10 seconds or longer).
 - **Save Snapshot to File** and **Copy Snapshot to Clipboard** (the buttons next to the gear above the preview, or *File*): the frame at the cursor as a PNG at the full project size, rendered like the export from the original media.
 
 ## Installation
@@ -157,7 +162,7 @@ AI assistants and agents that support MCP (desktop apps, coding agents, AI edito
 
 The assistant's own app is needed: tools on your PC do not work from a web page. If a new chat answers that it does not know Boar, it looked for tools before they had loaded: send the message again, or start from the *edit_in_boar* prompt. Agents started before Boar still see its tools, and when Boar is closed the first tool they use opens it (installed copies).
 
-The agent reads the timeline and the transcripts, looks at frames and makes the edits: it cuts and reorders the speech, adds captions, effects and titles, pans and zooms inside the picture with Pan/Crop keyframes, plays clips backwards, and puts pictures, videos and sound effects from your library on the timeline (over the speaker with a pop, or full screen). For a voiceover over long recordings it can skim files it has not imported yet (frames spread over the file, lengths), turn hours of screen recording into a few seconds of timelapse, freeze a frame to explain it, spotlight a detail or circle it with a box or an arrow, and keep a face cam in a corner over the B-roll. Each edit can be undone with `Ctrl+Z`, and the window shows everything it did. It can also render the result (video, GIF or sound only): Boar asks you where to save it. Video and audio stay on your PC.
+The agent reads the timeline and the transcripts, looks at frames and makes the edits: it cuts and reorders the speech, adds captions (and saves them as subtitle files), effects and titles, draws volume envelopes, writes YouTube chapters, pans and zooms inside the picture with Pan/Crop keyframes, plays clips backwards, and puts pictures, videos and sound effects from your library on the timeline (over the speaker with a pop, or full screen). For a voiceover over long recordings it can skim files it has not imported yet (frames spread over the file, lengths), turn hours of screen recording into a few seconds of timelapse, freeze a frame to explain it, spotlight a detail or circle it with a box or an arrow, and keep a face cam in a corner over the B-roll. Each edit can be undone with `Ctrl+Z`, and the window shows everything it did. It can also render the result (video, GIF or sound only): Boar asks you where to save it. Video and audio stay on your PC.
 
 ## Themes
 
@@ -209,6 +214,8 @@ Ideas that make everyday editing of spoken videos, Shorts and captions quicker f
 | `Ctrl+T` | keep only the time selection |
 | `Ctrl+L` | Auto Ripple |
 | `Ctrl` + drag an edge | change speed |
+| `Alt` + drag a clip | slip: the clip stays, its content slides |
+| `V` | volume envelope on the selected sound (add / remove) |
 | `Ctrl+Z` / `Ctrl+Y` | undo / redo |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | copy / cut / paste (images from the clipboard too); events copied in one window paste into another, with their files. Dragging events or Project Media over another Boar window copies them there |
 | `Ctrl+Shift+V` | paste the copied event's attributes (FX, Pan/Crop, mask, level, text style) onto the selected events |

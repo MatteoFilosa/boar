@@ -21,7 +21,7 @@ const GROUPS: { name: string; commands: CommandId[] }[] = [
     name: 'Editing',
     commands: [
       'split', 'deleteSelection', 'rippleDelete', 'trimToSelection', 'clearTimeSelection', 'copy', 'cut', 'paste',
-      'pasteAttributes', 'undo', 'redo', 'selectAll', 'cycleEditTool', 'group', 'ungroup', 'addMarker', 'rotateClockwise',
+      'pasteAttributes', 'undo', 'redo', 'selectAll', 'cycleEditTool', 'group', 'ungroup', 'addMarker', 'volumeEnvelope', 'rotateClockwise',
       'rotateCounterclockwise'
     ]
   },
@@ -62,6 +62,7 @@ const DESCRIPTIONS: Partial<Record<CommandId, string>> = {
   group: 'Group selected events',
   ungroup: 'Remove selected events from their group',
   addMarker: 'Insert marker',
+  volumeEnvelope: 'Volume envelope on the selected sound (add / remove)',
   toggleLoop: 'Loop playback',
   toggleSnapping: 'Snapping on / off',
   toggleQuantize: 'Quantize to frames on / off',

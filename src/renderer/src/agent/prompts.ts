@@ -97,7 +97,7 @@ const PROMPTS: Prompt[] = [
         '1. get_project; transcribe if needed; get_transcript (sentences).',
         '2. Split the video into 4-10 chapters by topic. The first chapter starts at 0:00; each lasts at least 10 seconds.',
         '3. add_marker for each chapter with a short title.',
-        '4. Reply with the list in YouTube format (00:00 Title, one per line) ready to paste in the description.'
+        '4. youtube_chapters (the tool) gives the list in YouTube format and any problem with it (chapters too short, unnamed markers): fix those, then reply with the list ready to paste in the description (copy=true also puts it on the clipboard).'
       ].join('\n')
   }
 ]

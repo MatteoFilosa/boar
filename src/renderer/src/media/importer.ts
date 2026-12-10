@@ -22,7 +22,8 @@ const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mts', 'm2ts', 'ts
 const AUDIO_EXT = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'oga', 'opus', 'wma', 'aif', 'aiff']
 const IMAGE_EXT = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'avif']
 
-export const ACCEPT = [...VIDEO_EXT, ...AUDIO_EXT, ...IMAGE_EXT].map((e) => `.${e}`).join(',')
+/** Import Media takes subtitle files too: they become captions. */
+export const ACCEPT = [...VIDEO_EXT, ...AUDIO_EXT, ...IMAGE_EXT, 'srt', 'vtt'].map((e) => `.${e}`).join(',')
 
 function classify(file: File): MediaKind | null {
   const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
@@ -150,6 +151,11 @@ export function importFiles(files: Iterable<File>): Promise<MediaItem | null>[] 
     // A project file opens the project instead (loaded lazily: the session imports this module).
     if (/\.boar$/i.test(file.name)) {
       void import('../core/session').then((session) => session.openDroppedProject(file))
+      continue
+    }
+    // Subtitle files (.srt, .vtt) become caption events.
+    if (/\.(srt|vtt)$/i.test(file.name)) {
+      void import('../engine/captionFiles').then((captions) => captions.importCaptionFile(file))
       continue
     }
     const kind = classify(file)

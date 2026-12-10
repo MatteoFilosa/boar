@@ -40,6 +40,7 @@ export const BINDINGS: Binding[] = [
   { key: 'g', command: 'group' },
   { key: 'u', command: 'ungroup' },
   { key: 'm', command: 'addMarker' },
+  { key: 'v', command: 'volumeEnvelope' },
   { key: 'q', command: 'toggleLoop' },
   { key: 'f', command: 'fullScreenPreview' },
   { key: 'F11', command: 'fullScreenPreview' },

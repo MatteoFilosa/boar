@@ -14,7 +14,7 @@ import {
   type TimeRange,
   type ViewState
 } from './store'
-import type { MediaItem, Project, ProjectSettings, TimelineEvent, Track, TrackKind } from './types'
+import type { MediaItem, Project, ProjectSettings, TimelineEvent, Track, TrackKind, VolumePoint } from './types'
 import { uid } from './ids'
 import {
   type Flicks,
@@ -26,9 +26,9 @@ import {
   quantizeToFrame,
   secondsToFlicks
 } from './time'
-import { editPoints, eventEnd, eventsOnTrack, isGenerated, projectEnd, sourceLength, sourceTime } from './timeline'
+import { editPoints, envelopeAt, eventEnd, eventsOnTrack, isGenerated, projectEnd, sourceLength, sourceTime } from './timeline'
 import { DEFAULT_FADE_CURVE, type FadeCurve, clampRate, formatRate } from './fades'
-import { MAX_EVENT_GAIN, formatLevel } from './volume'
+import { MAX_EVENT_GAIN, clampEnvelopeGain, formatLevel } from './volume'
 import { type PanCropKey, DEFAULT_PANCROP, framingZoom, normalizeAngle, turnState } from './pancrop'
 import { type TextContent, presetById, retimeWords } from './text'
 import { type ShapeContent, type ShapeKind, convertShape, shapeForFrame, shapePresetById, shapeStyle, turnShape } from './shapes'
@@ -56,7 +56,8 @@ import { dropMediaCache } from '../media/cache'
 import { followClips, followTranscriptEdit } from './linkedCaptions'
 import { type EventClipboard, makeClipboard, mapTracks, planMedia, plannedEvents } from './clipboard'
 import { mediaItemFromSaved } from './projectFile'
-import { mediaPathUrl } from '../platform'
+import { bridge, mediaPathUrl } from '../platform'
+import { type ChapterList, youtubeChapters } from './chapters'
 
 const HISTORY_LIMIT = 200
 const get = useEditor.getState
@@ -1117,11 +1118,158 @@ export const setEventGain = (eventIds: string[], gain: number): number => setEve
 /** Opacity of video events (clips, pictures, text, shapes): 1 = opaque, 0 = transparent. Returns how many changed. */
 export const setEventOpacity = (eventIds: string[], opacity: number): number => setEventLevel(eventIds, 'video', opacity, 1)
 
+// Volume envelopes
+
+/** Audio events with a file: those can have a volume envelope. */
+export const canHaveEnvelope = (e: TimelineEvent): boolean => e.kind === 'audio' && !isGenerated(e) && !!mediaById(e.mediaId)
+
+/** The audio events a volume envelope command acts on: `eventIds` and the sound grouped with them. */
+export function envelopeTargets(eventIds: string[]): TimelineEvent[] {
+  const { events } = get().project
+  const ids = new Set(expandGroups(eventIds, events))
+  return events.filter((e) => ids.has(e.id) && canHaveEnvelope(e))
+}
+
+/**
+ * Volume Envelope (V): gives the audio events (and the sound of selected
+ * clips) a flat 0 dB envelope to shape with points, or removes it when they
+ * all have one. Returns true when added, false when removed, null when there
+ * was nothing to change.
+ */
+export function toggleVolumeEnvelope(eventIds: string[]): boolean | null {
+  const targets = envelopeTargets(eventIds)
+  if (targets.length === 0) {
+    setStatus('Select an audio event (or a clip with sound) for its volume envelope')
+    return null
+  }
+  const add = targets.some((e) => e.envelope.length === 0)
+  const ids = new Set(targets.map((e) => e.id))
+  commit((d) => {
+    for (const e of d.events) {
+      if (!ids.has(e.id)) continue
+      if (!add) e.envelope = []
+      else if (e.envelope.length === 0) e.envelope = [{ time: e.offset, gain: 1 }]
+    }
+  })
+  setStatus(
+    add
+      ? 'Volume envelope added: double-click the yellow line to add points, drag them (Shift: fine), right-click a point to delete it'
+      : `Volume envelope removed from ${targets.length} event${targets.length === 1 ? '' : 's'}`
+  )
+  return add
+}
+
+/** Adds a point to an event's envelope at source time `time`, on the line (no change in level). Returns its index, -1 if none. */
+export function addEnvelopePoint(eventId: string, time: Flicks): number {
+  const event = get().project.events.find((e) => e.id === eventId)
+  if (!event || !canHaveEnvelope(event)) return -1
+  const t = Math.round(time)
+  const existing = event.envelope.findIndex((p) => p.time === t)
+  if (existing >= 0) return existing
+  const point = { time: t, gain: envelopeAt(event.envelope, t) }
+  const index = event.envelope.filter((p) => p.time < t).length
+  commit((d) => {
+    const e = d.events.find((x) => x.id === eventId)
+    if (e) e.envelope.splice(index, 0, point)
+  })
+  return index
+}
+
+/** Removes a point; removing the last one removes the envelope. */
+export function removeEnvelopePoint(eventId: string, index: number): void {
+  commit((d) => {
+    const e = d.events.find((x) => x.id === eventId)
+    if (e && index >= 0 && index < e.envelope.length) e.envelope.splice(index, 1)
+  })
+}
+
+/** Sets the level of one point (0 dB = 1). */
+export function setEnvelopePointGain(eventId: string, index: number, gain: number): void {
+  commit((d) => {
+    const p = d.events.find((x) => x.id === eventId)?.envelope[index]
+    if (p) p.gain = clampEnvelopeGain(gain)
+  })
+}
+
+/** Flat at 0 dB again, one point at the clip's start. */
+export function resetEnvelope(eventId: string): void {
+  commit((d) => {
+    const e = d.events.find((x) => x.id === eventId)
+    if (e && e.envelope.length) e.envelope = [{ time: e.offset, gain: 1 }]
+  })
+}
+
+/**
+ * The whole envelope of audio events (and the sound grouped with them) from
+ * points at timeline times: each event gets them in its own source time,
+ * sorted, levels between silence and +6 dB (several at one time: the last one
+ * counts); no points removes it. One undo step. Returns how many events changed.
+ */
+export function setVolumeEnvelope(eventIds: string[], points: readonly VolumePoint[]): number {
+  const targets = envelopeTargets(eventIds)
+  const envelopes = new Map<string, VolumePoint[]>()
+  for (const e of targets) {
+    const byTime = new Map<number, number>()
+    for (const p of points) if (Number.isFinite(p.time)) byTime.set(sourceTime(e, Math.round(p.time)), clampEnvelopeGain(p.gain))
+    envelopes.set(e.id, [...byTime].map(([time, gain]) => ({ time, gain })).sort((a, b) => a.time - b.time))
+  }
+  if (envelopes.size === 0) return 0
+  commit((d) => {
+    for (const e of d.events) {
+      const envelope = envelopes.get(e.id)
+      if (envelope) e.envelope = envelope
+    }
+  })
+  return envelopes.size
+}
+
 /** Events whose speed can change: media with a duration (not stills or text). */
 export function canStretch(e: TimelineEvent): boolean {
   if (isGenerated(e)) return false
   const media = mediaById(e.mediaId)
   return !!media && media.kind !== 'image'
+}
+
+/** The events a slip moves: `eventIds` and their groups, media with a duration only. */
+export function slipTargets(eventIds: string[]): TimelineEvent[] {
+  const { events } = get().project
+  const ids = new Set(expandGroups(eventIds, events))
+  return events.filter((e) => ids.has(e.id) && canStretch(e))
+}
+
+/** How far (source time) `events` can slip together: back to the start of their files, on to the end. */
+export function slipRange(events: readonly TimelineEvent[]): { lo: Flicks; hi: Flicks } {
+  let lo = -Infinity
+  let hi = Infinity
+  for (const e of events) {
+    const media = mediaById(e.mediaId)
+    if (!media) continue
+    lo = Math.max(lo, -e.offset)
+    hi = Math.min(hi, media.duration - e.offset - sourceLength(e))
+  }
+  // A clip already reaching past its file (a file replaced by a shorter one) can still slip back.
+  return { lo: Math.min(0, lo), hi: Math.max(0, hi) }
+}
+
+/**
+ * Slip: the part of the file an event plays moves under it, while the event
+ * keeps its place and length (Alt+drag in the timeline). `delta` is source
+ * time: positive plays later material, negative earlier. The grouped events
+ * (a clip's sound) slip along; Pan/Crop, mask and envelope keys stay with the
+ * picture and sound they belong to. Returns the shift applied (flicks).
+ */
+export function slipEvents(eventIds: string[], delta: Flicks): Flicks {
+  const targets = slipTargets(eventIds)
+  if (targets.length === 0) return 0
+  const { lo, hi } = slipRange(targets)
+  const shift = Math.round(Math.min(hi, Math.max(lo, delta)))
+  if (shift === 0) return 0
+  const ids = new Set(targets.map((e) => e.id))
+  commit((d) => {
+    for (const e of d.events) if (ids.has(e.id)) e.offset += shift
+  })
+  setStatus(`Slipped ${targets.length} event${targets.length === 1 ? '' : 's'} ${shift > 0 ? 'later' : 'earlier'} in the source by ${(Math.abs(shift) / FLICKS_PER_SECOND).toFixed(2)} s`)
+  return shift
 }
 
 /**
@@ -1387,6 +1535,36 @@ export function removeMarker(markerId: string): void {
   commit((d) => {
     d.markers = d.markers.filter((m) => m.id !== markerId)
   })
+}
+
+/** Names a marker (a chapter title for Copy Markers as YouTube Chapters). An empty name numbers it again. */
+export function renameMarker(markerId: string, label: string): void {
+  const { markers } = get().project
+  const index = markers.findIndex((m) => m.id === markerId)
+  if (index < 0) return
+  const name = label.replace(/\s+/g, ' ').trim() || String(index + 1)
+  if (markers[index].label === name) return
+  commit((d) => {
+    const m = d.markers.find((x) => x.id === markerId)
+    if (m) m.label = name
+  })
+}
+
+/**
+ * Copy Markers as YouTube Chapters: the list for the video description on
+ * the clipboard; the status line says what would keep YouTube from showing it.
+ */
+export async function copyChapters(): Promise<ChapterList> {
+  const { project } = get()
+  const list = youtubeChapters(project.markers, projectEnd(project))
+  if (project.markers.length === 0) {
+    setStatus('Add markers where the chapters start (M), name them with a double-click, then copy them again')
+    return list
+  }
+  await (bridge ? bridge.copyText(list.text) : navigator.clipboard.writeText(list.text))
+  const count = `${list.chapters.length} chapter${list.chapters.length === 1 ? '' : 's'} copied for the YouTube description`
+  setStatus(list.problems.length ? `${count} · ${list.problems.join(' · ')}` : count)
+  return list
 }
 
 // Project
@@ -1694,9 +1872,16 @@ export function openShapeEditor(eventId?: string): void {
 /**
  * Adds one text event per caption on a new "Captions" track above the video.
  * Word timings (seconds on the same clock as the captions) are kept on each
- * event for the word-by-word styles.
+ * event for the word-by-word styles. `exact` keeps the times as they are (subtitle
+ * files) instead of bridging short pauses; `trackName` names the track (and the
+ * free track of that name to reuse).
  */
-export function addCaptionEvents(captions: CaptionChunk[], origin: Flicks, presetId: string): number {
+export function addCaptionEvents(
+  captions: CaptionChunk[],
+  origin: Flicks,
+  presetId: string,
+  place: { exact?: boolean; trackName?: string } = {}
+): number {
   const preset = presetById(presetId)
   if (!preset || captions.length === 0) return 0
   const { project, options } = get()
@@ -1705,20 +1890,21 @@ export function addCaptionEvents(captions: CaptionChunk[], origin: Flicks, prese
   const sorted = [...captions].sort((a, b) => a.start - b.start)
   const ids: string[] = []
   // A Captions track with room for all of them is reused (captions made a part at a time stay together).
+  const name = place.trackName ?? 'Captions'
   const from = origin + secondsToFlicks(sorted[0].start)
   const to = origin + secondsToFlicks(Math.max(...sorted.map((c) => c.end)))
   commit((d) => {
     const firstVideo = d.tracks.findIndex((t) => t.kind === 'video')
     const free = d.tracks.find(
-      (t) => t.kind === 'video' && t.name === 'Captions' && !d.events.some((e) => e.trackId === t.id && e.start < to && e.start + e.length > from)
+      (t) => t.kind === 'video' && t.name === name && !d.events.some((e) => e.trackId === t.id && e.start < to && e.start + e.length > from)
     )
     const track = free ?? insertTrack(d, 'video', Math.max(0, firstVideo))
-    track.name = 'Captions'
+    track.name = name
     sorted.forEach((c, i) => {
       // Never overlap the next caption (that would become a crossfade), but
       // bridge short pauses so captions do not flicker off between phrases.
       const next = sorted[i + 1]?.start
-      const endSeconds = next === undefined ? c.end : next - c.end < 0.4 ? next : Math.min(c.end, next)
+      const endSeconds = next === undefined ? c.end : !place.exact && next - c.end < 0.4 ? next : Math.min(c.end, next)
       let start = origin + secondsToFlicks(c.start)
       let end = origin + secondsToFlicks(endSeconds)
       if (options.quantize) {

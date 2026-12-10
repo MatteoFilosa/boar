@@ -13,17 +13,19 @@ import {
   LayoutTemplate,
   Locate,
   MapPin,
+  Pencil,
   Shapes,
   Sparkles,
+  Spline,
   TextCursorInput,
   Trash,
   Type
 } from 'lucide-react'
 import * as A from '../../core/actions'
 import { FADE_CURVES, MAX_RATE, MIN_RATE, RATE_PRESETS, clampRate, formatRate } from '../../core/fades'
-import { formatLevel, levelFromLineFraction, levelLineFraction } from '../../core/volume'
+import { clampEnvelopeGain, envelopeFraction, envelopeFromFraction, formatGain, formatLevel, levelFromLineFraction, levelLineFraction } from '../../core/volume'
 import { mediaById, useEditor } from '../../core/store'
-import { eventEnd, eventsOnTrack, findSnap, isGenerated, projectEnd, snapPoints } from '../../core/timeline'
+import { envelopeAt, eventEnd, eventsOnTrack, findSnap, isGenerated, projectEnd, snapPoints, sourceLength, sourceTime, timelineTime } from '../../core/timeline'
 import {
   type Flicks,
   FLICKS_PER_SECOND,
@@ -32,7 +34,8 @@ import {
   frameFlicks,
   quantizeToFrame
 } from '../../core/time'
-import type { Project, TimelineEvent, TrackKind } from '../../core/types'
+import type { Marker, Project, TimelineEvent, TrackKind } from '../../core/types'
+import { isUnnamedMarker } from '../../core/chapters'
 import type { Draft } from 'immer'
 import { onMediaCacheChange } from '../../media/cache'
 import { importFiles, importPaths } from '../../media/importer'
@@ -50,6 +53,7 @@ import { type DropPreview, type Rect, drawOverlay, drawRuler, drawTracks, transi
 import { type TransitionSide, type TransitionSpan, TRANSITIONS, dropSide, previewSpan, transitionLabel } from '../../core/transitions'
 import {
   EDGE_PX,
+  ENVELOPE_POINT_PX,
   FADE_HANDLE_PX,
   FADE_ZONE_H,
   GAIN_GRAB_PX,
@@ -60,8 +64,9 @@ import {
   type TrackLayout,
   flicksToPx,
   fxButton,
+  envelopeY,
   gainFractionPerPx,
-  levelLineY,
+  levelLineShownY,
   layoutAt,
   layoutTracks,
   panCropButton,
@@ -71,17 +76,22 @@ import {
   xToTime
 } from './geometry'
 
-type Zone = 'body' | 'trimL' | 'trimR' | 'fadeIn' | 'fadeOut' | 'panCrop' | 'fx' | 'gain'
+type Zone = 'body' | 'trimL' | 'trimR' | 'fadeIn' | 'fadeOut' | 'panCrop' | 'fx' | 'gain' | 'envPoint' | 'envLine'
 
 /** Shift while dragging a level line: it moves this much slower, for small changes. */
 const FINE_GAIN = 0.2
+const ENVELOPE_HINTS: Partial<Record<Zone, string>> = {
+  envPoint: 'Envelope point: drag to move it (Shift: fine), double-click: 0 dB, right-click: delete',
+  envLine: 'Volume envelope: double-click to add a point, drag to move the line between two points (Shift: fine)'
+}
 const LEVEL_HINTS: Record<TrackKind, string> = {
   audio: 'Volume line: drag down to lower the clip, up to raise it (Shift: fine, double-click: 0 dB)',
   video: 'Opacity line: drag down to make the clip see-through, up to make it solid again (Shift: fine, double-click: 100 %)'
 }
 
 type Hit =
-  | { kind: 'event'; event: TimelineEvent; zone: Zone; layout: TrackLayout }
+  /** `point`: the envelope point under the pointer (zone envPoint). */
+  | { kind: 'event'; event: TimelineEvent; zone: Zone; layout: TrackLayout; point?: number }
   /** The name tag of a transition. */
   | { kind: 'transition'; span: TransitionSpan; layout: TrackLayout }
   | { kind: 'track'; layout: TrackLayout }
@@ -170,6 +180,52 @@ type Drag =
       lastY: number
       /** Body fraction per pixel of the grabbed event. */
       perPx: number
+    }
+  | {
+      /** A volume envelope point: across moves it in time, up and down sets its level. */
+      kind: 'envPoint'
+      x0: number
+      y0: number
+      moved: boolean
+      clickTime: Flicks
+      eventId: string
+      index: number
+      /** Source time of the point when grabbed, and how far it may go (its neighbours, the clip). */
+      time: Flicks
+      lo: Flicks
+      hi: Flicks
+      rate: number
+      fraction: number
+      lastY: number
+      perPx: number
+    }
+  | {
+      /** The envelope line between two points: up and down moves both (before the first or after the last point: that one). */
+      kind: 'envLine'
+      x0: number
+      y0: number
+      moved: boolean
+      clickTime: Flicks
+      eventId: string
+      indexes: number[]
+      fractions: number[]
+      delta: number
+      lastY: number
+      perPx: number
+    }
+  | {
+      /** Alt+drag on a clip: the part of the file it plays moves under it (offset), the clip stays. */
+      kind: 'slip'
+      x0: number
+      y0: number
+      moved: boolean
+      clickTime: Flicks
+      items: { id: string; offset: Flicks }[]
+      /** Source shift limits (flicks): the start and the end of the files. */
+      lo: Flicks
+      hi: Flicks
+      /** Playback rate of the grabbed clip: timeline pixels to source time. */
+      rate: number
     }
   | {
       kind: 'rubber'
@@ -427,13 +483,36 @@ function hitTest(x: number, y: number): Hit {
     if (x - ex <= edge) return { kind: 'event', event, zone: 'trimL', layout }
     if (ex + ew - x <= edge) return { kind: 'event', event, zone: 'trimR', layout }
     // The event box starts 1 px into the row and is 3 px shorter (see drawEvent).
-    const lineY = levelLineY(layout.height - 3, levelLineFraction(event.kind, event.gain))
+    const boxH = layout.height - 3
+    const envelope = event.envelope.length > 0 && A.canHaveEnvelope(event)
+    if (envelope) {
+      const point = envelopePointAt(event, x - ex, rowY - 1, boxH)
+      if (point >= 0) return { kind: 'event', event, zone: 'envPoint', layout, point }
+    }
+    const lineY = levelLineShownY(boxH, levelLineFraction(event.kind, event.gain))
     if (hasLevelLine(event) && Math.abs(rowY - 1 - lineY) <= GAIN_GRAB_PX) {
       return { kind: 'event', event, zone: 'gain', layout }
+    }
+    if (envelope && Math.abs(rowY - 1 - envelopeY(boxH, envelopeAt(event.envelope, envelopeTimeAt(event, x - ex)))) <= GAIN_GRAB_PX) {
+      return { kind: 'event', event, zone: 'envLine', layout }
     }
     return { kind: 'event', event, zone: 'body', layout }
   }
   return { kind: 'track', layout }
+}
+
+/** Source time of an event at `dx` px from its start. */
+const envelopeTimeAt = (e: TimelineEvent, dx: number): Flicks => e.offset + Math.round(pxToFlicks(dx, get().view) * e.rate)
+
+/** The envelope point of `e` near (dx, dy) of its box (`h` px tall), -1 for none. Later points win (they are drawn on top). */
+function envelopePointAt(e: TimelineEvent, dx: number, dy: number, h: number): number {
+  const view = get().view
+  for (let i = e.envelope.length - 1; i >= 0; i--) {
+    const p = e.envelope[i]
+    const px = flicksToPx((p.time - e.offset) / e.rate, view)
+    if (Math.abs(dx - px) <= ENVELOPE_POINT_PX && Math.abs(dy - envelopeY(h, p.gain)) <= ENVELOPE_POINT_PX) return i
+  }
+  return -1
 }
 
 /** Events with a level line to drag: every video event (opacity), audio events with a file (volume). */
@@ -489,7 +568,9 @@ const HOVER_CURSORS: Record<Zone, string> = {
   fadeOut: 'nwse-resize',
   panCrop: 'pointer',
   fx: 'pointer',
-  gain: 'ns-resize'
+  gain: 'ns-resize',
+  envPoint: 'move',
+  envLine: 'ns-resize'
 }
 
 /** Ctrl over an event edge: time stretch, shown as a double arrow with a wave. */
@@ -505,10 +586,39 @@ const STRETCH_CURSOR = ((): string => {
 const isStretch = (hit: Hit, ctrl: boolean): boolean =>
   ctrl && hit.kind === 'event' && (hit.zone === 'trimL' || hit.zone === 'trimR') && A.canStretch(hit.event)
 
-function hoverCursor(hit: Hit, ctrl: boolean): string {
+/** Alt+drag on the body of a clip with a duration slips it (the source moves under it). */
+const isSlip = (hit: Hit, alt: boolean): boolean => alt && hit.kind === 'event' && hit.zone === 'body' && A.canStretch(hit.event)
+
+function hoverCursor(hit: Hit, ctrl: boolean, alt = false): string {
   if (hit.kind === 'transition') return 'pointer'
   if (hit.kind !== 'event') return 'default'
+  if (isSlip(hit, alt)) return 'ew-resize'
   return isStretch(hit, ctrl) ? STRETCH_CURSOR : HOVER_CURSORS[hit.zone]
+}
+
+function beginSlip(event: TimelineEvent, x: number, y: number, clickTime: Flicks): Drag | null {
+  const targets = A.slipTargets([event.id])
+  if (targets.length === 0) return null
+  const { lo, hi } = A.slipRange(targets)
+  return { kind: 'slip', x0: x, y0: y, moved: false, clickTime, items: targets.map((e) => ({ id: e.id, offset: e.offset })), lo, hi, rate: event.rate }
+}
+
+/** Moves the source under the slipped clips: dragging right shows earlier material, like pulling the film along. */
+function applySlipDrag(drag: Extract<Drag, { kind: 'slip' }>, x: number): void {
+  const s = get()
+  let dt = xToTime(x, s.view) - drag.clickTime
+  if (s.options.quantize) dt = quantizeToFrame(dt, s.project.settings.frameRate)
+  const shift = Math.round(Math.min(drag.hi, Math.max(drag.lo, -dt * drag.rate)))
+  A.updateGesture((d) => {
+    for (const item of drag.items) {
+      const ev = d.events.find((o) => o.id === item.id)
+      if (ev) ev.offset = item.offset + shift
+    }
+  })
+  const first = drag.items[0]
+  const at = first ? formatTimecode(first.offset + shift, s.project.settings.frameRate) : ''
+  const edge = shift <= drag.lo ? ' (start of the file)' : shift >= drag.hi ? ' (end of the file)' : ''
+  A.setStatus(`Slip: the clip starts at ${at} of its file${edge} · ${shift >= 0 ? '+' : '−'}${(Math.abs(shift) / FLICKS_PER_SECOND).toFixed(2)} s`)
 }
 
 function trimItems(events: TimelineEvent[]): TrimItem[] {
@@ -589,6 +699,49 @@ function beginEventDrag(
 ): Drag | null {
   const s = get()
   const event = hit.event
+  if (hit.zone === 'envPoint' && hit.point !== undefined) {
+    const p = event.envelope[hit.point]
+    const prev = event.envelope[hit.point - 1]
+    const next = event.envelope[hit.point + 1]
+    const gap = Math.round(FLICKS_PER_SECOND / 1000)
+    const lo = Math.max(prev ? prev.time + gap : -Infinity, event.offset)
+    const hi = Math.min(next ? next.time - gap : Infinity, event.offset + sourceLength(event))
+    return {
+      kind: 'envPoint',
+      x0: x,
+      y0: y,
+      moved: false,
+      clickTime,
+      eventId: event.id,
+      index: hit.point,
+      time: p.time,
+      // A point outside the clip (trimmed away) stays where it is until dragged in.
+      lo: Math.min(lo, p.time),
+      hi: Math.max(hi, p.time),
+      rate: event.rate,
+      fraction: envelopeFraction(p.gain),
+      lastY: y,
+      perPx: gainFractionPerPx(hit.layout.height - 3)
+    }
+  }
+  if (hit.zone === 'envLine') {
+    const t = envelopeTimeAt(event, x - timeToX(event.start, s.view))
+    const after = event.envelope.findIndex((p) => p.time > t)
+    const indexes = after === 0 ? [0] : after < 0 ? [event.envelope.length - 1] : [after - 1, after]
+    return {
+      kind: 'envLine',
+      x0: x,
+      y0: y,
+      moved: false,
+      clickTime,
+      eventId: event.id,
+      indexes,
+      fractions: indexes.map((i) => envelopeFraction(event.envelope[i].gain)),
+      delta: 0,
+      lastY: y,
+      perPx: gainFractionPerPx(hit.layout.height - 3)
+    }
+  }
   if (hit.zone === 'gain') {
     // The selected events of the same kind move together when the grabbed one is among them.
     const ids = new Set(s.selection.includes(event.id) ? s.selection : [event.id])
@@ -674,6 +827,38 @@ function eventsDragItem(drag: Extract<Drag, { kind: 'move' }>): WindowDragItem |
   return { id: 'clip', clip, length, anchorTrackId: drag.layouts[drag.anchorIndex]?.track.id, grab: Math.max(0, drag.clickTime - start) }
 }
 
+/** Moves an envelope point (time across, level up and down) or the line between two points (level only). */
+function applyEnvelopeDrag(drag: Extract<Drag, { kind: 'envPoint' | 'envLine' }>, x: number, y: number, fine: boolean): void {
+  const s = get()
+  const step = (y - drag.lastY) * drag.perPx * (fine ? FINE_GAIN : 1)
+  drag.lastY = y
+  const rate = s.project.settings.frameRate
+  if (drag.kind === 'envPoint') {
+    drag.fraction = Math.min(1, Math.max(0, drag.fraction + step))
+    const gain = clampEnvelopeGain(envelopeFromFraction(drag.fraction))
+    // Shift keeps the point in time: only its level changes.
+    const time = fine ? drag.time : Math.round(Math.min(drag.hi, Math.max(drag.lo, drag.time + (xToTime(x, s.view) - drag.clickTime) * drag.rate)))
+    A.updateGesture((d) => {
+      const p = d.events.find((e) => e.id === drag.eventId)?.envelope[drag.index]
+      if (p) {
+        p.time = time
+        p.gain = gain
+      }
+    })
+    const ev = s.project.events.find((e) => e.id === drag.eventId)
+    const at = ev ? formatTimecode(timelineTime(ev, time), rate) : ''
+    A.setStatus(`Envelope point ${formatGain(gain)} at ${at} · Shift: level only, fine · right-click: delete`)
+    return
+  }
+  drag.delta += step
+  const gains = drag.fractions.map((f) => clampEnvelopeGain(envelopeFromFraction(Math.min(1, Math.max(0, f + drag.delta)))))
+  A.updateGesture((d) => {
+    const e = d.events.find((o) => o.id === drag.eventId)
+    if (e) drag.indexes.forEach((i, k) => e.envelope[i] && (e.envelope[i].gain = gains[k]))
+  })
+  A.setStatus(`Envelope ${gains.map((g) => formatGain(g)).join(' → ')} · Shift: fine · double-click: add a point`)
+}
+
 /** Moves the level line to pointer height `y` (relative to where it was grabbed). */
 function applyGainDrag(drag: Extract<Drag, { kind: 'gain' }>, y: number, fine: boolean): void {
   drag.fraction = Math.min(1, Math.max(0, drag.fraction + (y - drag.lastY) * drag.perPx * (fine ? FINE_GAIN : 1)))
@@ -688,7 +873,7 @@ function applyGainDrag(drag: Extract<Drag, { kind: 'gain' }>, y: number, fine: b
   A.setStatus(`${level}${count} · Shift: fine · double-click: ${drag.level === 'audio' ? '0 dB' : '100 %'}`)
 }
 
-function applyDrag(drag: Exclude<Drag, { kind: 'rubber' | 'range' | 'gain' }>, x: number, y: number, freeMove: boolean): void {
+function applyDrag(drag: Exclude<Drag, { kind: 'rubber' | 'range' | 'gain' | 'slip' | 'envPoint' | 'envLine' }>, x: number, y: number, freeMove: boolean): void {
   const s = get()
   const { view, options } = s
   const frameRate = s.project.settings.frameRate
@@ -864,6 +1049,7 @@ function eventToolEntries(ev: TimelineEvent): MenuEntry[] {
       { label: 'Translate Captions...', run: () => A.openDialog({ kind: 'translate', trackId: ev.trackId }) }
     )
   }
+  if (ev.text && !ev.text.progressBar) entries.push({ label: 'Export Captions (SRT, VTT)...', run: () => A.openDialog({ kind: 'exportCaptions', trackId: ev.trackId }) })
   if (ev.kind === 'video' && !isGenerated(ev)) entries.push({ label: 'Event Pan/Crop...', icon: Crop, run: () => A.openPanCrop(ev.id) })
   if (partner('video')) entries.push({ label: 'Video FX...', icon: Sparkles, run: () => A.openFxWindow('video', ev.id) })
   if (partner('audio')) entries.push({ label: 'Audio FX...', icon: AudioLines, run: () => A.openFxWindow('audio', ev.id) })
@@ -989,6 +1175,25 @@ function contextEntries(hit: Hit, at: Flicks): MenuEntry[] {
     }
     return entries
   }
+  if (hit.kind === 'event' && (hit.zone === 'envPoint' || hit.zone === 'envLine')) {
+    const ev = hit.event
+    if (!get().selection.includes(ev.id)) A.selectEvents([ev.id], 'replace')
+    const point = hit.zone === 'envPoint' && hit.point !== undefined ? hit.point : -1
+    const entries: MenuEntry[] =
+      point >= 0
+        ? [
+            { header: `Envelope point ${formatGain(ev.envelope[point]?.gain ?? 1)}` },
+            { label: 'Reset Point to 0 dB', run: () => A.setEnvelopePointGain(ev.id, point, 1) },
+            { label: 'Delete Point', icon: Trash, danger: true, run: () => A.removeEnvelopePoint(ev.id, point) }
+          ]
+        : [{ header: 'Volume envelope' }, { label: 'Add Point Here', run: () => A.addEnvelopePoint(ev.id, sourceTime(ev, at)) }]
+    entries.push(
+      'separator',
+      { label: 'Reset Envelope (flat 0 dB)', run: () => A.resetEnvelope(ev.id) },
+      { label: 'Remove Volume Envelope', icon: Trash, danger: true, run: () => A.toggleVolumeEnvelope([ev.id]) }
+    )
+    return entries
+  }
   if (hit.kind === 'event') {
     const ev = hit.event
     if (!get().selection.includes(ev.id)) A.selectEvents([ev.id], 'replace')
@@ -1013,6 +1218,8 @@ function contextEntries(hit: Hit, at: Flicks): MenuEntry[] {
     }
     if (ev.kind === 'video') entries.push(rotateEntry())
     if (A.canStretch(ev)) entries.push(playbackRateEntry(ev))
+    const envelopes = A.envelopeTargets([ev.id])
+    if (envelopes.length) entries.push({ label: 'Volume Envelope', icon: Spline, command: 'volumeEnvelope', checked: envelopes.every((o) => o.envelope.length > 0) })
     entries.push('separator')
     if (!fadeSide && ev.fadeIn > 0) entries.push(fadeTypeEntry(ev, 'in', 'Fade In Type'))
     if (!fadeSide && ev.fadeOut > 0) entries.push(fadeTypeEntry(ev, 'out', 'Fade Out Type'))
@@ -1073,21 +1280,24 @@ export function Timeline(): React.JSX.Element {
   const hoverRef = useRef<{ x: number; y: number } | null>(null)
   /** The pointer is over a volume line (its hint shows once when it gets there). */
   const hoverGainRef = useRef(false)
+  const hoverEnvelopeRef = useRef<string | null>(null)
   const rootRef = useRef<HTMLDivElement>(null)
   const edgeRef = useRef<EdgeScroller | null>(null)
   if (!edgeRef.current) edgeRef.current = new EdgeScroller(() => scrollRef.current)
   const edge = edgeRef.current
   const [size, setSize] = useState({ width: 800, height: 300 })
+  /** The marker being named (double-click on it), with where its field sits in the ruler. */
+  const [markerEdit, setMarkerEdit] = useState<{ id: string; x: number; value: string } | null>(null)
 
   useEffect(() => () => edgeRef.current?.stop(), [])
 
-  // Pressing or releasing Ctrl over an event edge switches between the trim and stretch cursors.
+  // Pressing or releasing Ctrl over an event edge switches between the trim and stretch cursors, Alt over a clip shows the slip cursor.
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
       const canvas = overlayRef.current
       const at = hoverRef.current
-      if ((e.key !== 'Control' && e.key !== 'Meta') || !canvas || !at || dragRef.current) return
-      canvas.style.cursor = hoverCursor(hitTest(at.x, at.y), e.type === 'keydown')
+      if (!['Control', 'Meta', 'Alt'].includes(e.key) || !canvas || !at || dragRef.current || get().editTool === 'select') return
+      canvas.style.cursor = hoverCursor(hitTest(at.x, at.y), e.ctrlKey || e.metaKey, e.altKey)
     }
     window.addEventListener('keydown', onKey)
     window.addEventListener('keyup', onKey)
@@ -1345,13 +1555,20 @@ export function Timeline(): React.JSX.Element {
       }
       return
     }
+    if (hit.kind === 'event' && isSlip(hit, e.altKey)) {
+      if (!s.selection.includes(hit.event.id)) A.selectEvents([hit.event.id], 'replace')
+      const drag = beginSlip(hit.event, x, y, clickTime)
+      dragRef.current = drag
+      if (drag) A.beginGesture()
+      return
+    }
     if (hit.kind === 'event') {
       // Ctrl+drag on an edge: time stretch (the event plays faster or slower).
       const stretch = isStretch(hit, additive)
       if (stretch) {
         if (!s.selection.includes(hit.event.id)) A.selectEvents([hit.event.id], 'replace')
       } else if (additive) A.selectEvents([hit.event.id], 'toggle')
-      else if (!s.selection.includes(hit.event.id) || (hit.zone !== 'body' && hit.zone !== 'gain')) A.selectEvents([hit.event.id], 'replace')
+      else if (!s.selection.includes(hit.event.id) || !['body', 'gain', 'envPoint', 'envLine'].includes(hit.zone)) A.selectEvents([hit.event.id], 'replace')
       const drag = beginEventDrag(hit, x, y, clickTime, stretch)
       dragRef.current = drag
       if (drag) A.beginGesture()
@@ -1394,11 +1611,14 @@ export function Timeline(): React.JSX.Element {
       const hit = hitTest(x, y)
       const button = hit.kind === 'transition' || (hit.kind === 'event' && (hit.zone === 'panCrop' || hit.zone === 'fx'))
       const select = get().editTool === 'select'
-      e.currentTarget.style.cursor = select && !button ? 'crosshair' : hoverCursor(hit, e.ctrlKey || e.metaKey)
+      e.currentTarget.style.cursor = select && !button ? 'crosshair' : hoverCursor(hit, e.ctrlKey || e.metaKey, e.altKey)
       // Coming onto a level line says what it does (once, not at every move).
       const onGain = !select && hit.kind === 'event' && hit.zone === 'gain'
       if (onGain && !hoverGainRef.current) A.setStatus(LEVEL_HINTS[hit.event.kind])
       hoverGainRef.current = onGain
+      const envelopeZone = !select && hit.kind === 'event' ? (ENVELOPE_HINTS[hit.zone] ?? null) : null
+      if (envelopeZone && envelopeZone !== hoverEnvelopeRef.current) A.setStatus(envelopeZone)
+      hoverEnvelopeRef.current = envelopeZone
       return
     }
     const { clientX, clientY, altKey, shiftKey } = e
@@ -1416,8 +1636,8 @@ export function Timeline(): React.JSX.Element {
       }
     }
     dragTo(clientX, clientY, altKey, shiftKey)
-    // Near an edge the view scrolls and the drag follows (not for the volume line, which only goes up and down).
-    if (drag.moved && drag.kind !== 'gain') {
+    // Near an edge the view scrolls and the drag follows (not for the volume line, which only goes up and down, nor a slip).
+    if (drag.moved && drag.kind !== 'gain' && drag.kind !== 'slip' && drag.kind !== 'envLine') {
       edge.update(clientX, clientY, drag.kind === 'move' || drag.kind === 'rubber', () => dragTo(clientX, clientY, altKey, shiftKey))
     }
   }
@@ -1438,6 +1658,14 @@ export function Timeline(): React.JSX.Element {
     }
     if (drag.kind === 'gain') {
       applyGainDrag(drag, y, shiftKey)
+      return
+    }
+    if (drag.kind === 'slip') {
+      applySlipDrag(drag, x)
+      return
+    }
+    if (drag.kind === 'envPoint' || drag.kind === 'envLine') {
+      applyEnvelopeDrag(drag, x, y, shiftKey)
       return
     }
     if (drag.kind !== 'rubber') {
@@ -1505,21 +1733,31 @@ export function Timeline(): React.JSX.Element {
     if (!drag.moved && !cancelled) A.setCursor(drag.clickTime)
   }
 
+  /** The marker whose flag is at (x, y) of the ruler. */
+  const markerAt = (x: number, y: number): Marker | undefined => {
+    if (y >= MARKER_BAR_H) return undefined
+    const s = get()
+    return s.project.markers.find((m) => {
+      const mx = timeToX(m.time, s.view)
+      return x >= mx - 3 && x <= mx + 28
+    })
+  }
+
+  const renameMarker = (marker: Marker): void =>
+    setMarkerEdit({ id: marker.id, x: Math.max(0, timeToX(marker.time, get().view)), value: isUnnamedMarker(marker.label) ? '' : marker.label })
+
   const onRulerPointerDown = (e: React.PointerEvent<HTMLCanvasElement>): void => {
     const r = e.currentTarget.getBoundingClientRect()
     const x = e.clientX - r.left
     const y = e.clientY - r.top
     const s = get()
-    if (y < MARKER_BAR_H) {
-      const marker = s.project.markers.find((m) => {
-        const mx = timeToX(m.time, s.view)
-        return x >= mx - 3 && x <= mx + 28
-      })
-      if (marker) {
-        if (e.button === 2 || e.altKey) A.removeMarker(marker.id)
-        else A.setCursor(marker.time)
-        return
-      }
+    const marker = markerAt(x, y)
+    if (marker) {
+      // Right-click opens the marker's menu (onRulerContextMenu).
+      if (e.button === 2) return
+      if (e.altKey) A.removeMarker(marker.id)
+      else A.setCursor(marker.time)
+      return
     }
     if (e.button !== 0) return
     e.currentTarget.setPointerCapture(e.pointerId)
@@ -1605,6 +1843,18 @@ export function Timeline(): React.JSX.Element {
     e.preventDefault()
     const r = e.currentTarget.getBoundingClientRect()
     const at = xToTime(e.clientX - r.left, get().view)
+    const marker = markerAt(e.clientX - r.left, e.clientY - r.top)
+    const chapters: MenuEntry = { label: 'Copy Markers as YouTube Chapters', command: 'copyChapters', disabled: get().project.markers.length === 0 }
+    if (marker) {
+      openContextMenu(e.clientX, e.clientY, [
+        { header: isUnnamedMarker(marker.label) ? `Marker ${marker.label}` : marker.label },
+        { label: 'Rename Marker...', icon: Pencil, run: () => renameMarker(marker) },
+        { label: 'Delete Marker', icon: Trash, danger: true, run: () => A.removeMarker(marker.id) },
+        'separator',
+        chapters
+      ])
+      return
+    }
     if (get().timeSelection) {
       openContextMenu(e.clientX, e.clientY, timeSelectionEntries())
       return
@@ -1613,8 +1863,20 @@ export function Timeline(): React.JSX.Element {
       { label: 'Insert Marker Here', icon: MapPin, run: () => A.addMarkerAt(at) },
       { label: 'Move Cursor Here', icon: Locate, run: () => A.setCursor(at) },
       'separator',
+      chapters,
       { label: 'Zoom to Fit Project', command: 'zoomFit' }
     ])
+  }
+
+  const onRulerDoubleClick = (e: React.MouseEvent<HTMLCanvasElement>): void => {
+    const r = e.currentTarget.getBoundingClientRect()
+    const marker = markerAt(e.clientX - r.left, e.clientY - r.top)
+    if (marker) renameMarker(marker)
+  }
+
+  const finishMarkerEdit = (save: boolean): void => {
+    if (save && markerEdit) A.renameMarker(markerEdit.id, markerEdit.value)
+    setMarkerEdit(null)
   }
 
   const onDrop = async (e: React.DragEvent<HTMLDivElement>): Promise<void> => {
@@ -1656,7 +1918,26 @@ export function Timeline(): React.JSX.Element {
           onPointerUp={() => onRulerPointerUp(false)}
           onPointerCancel={() => onRulerPointerUp(true)}
           onContextMenu={onRulerContextMenu}
+          onDoubleClick={onRulerDoubleClick}
         />
+        {markerEdit && (
+          <input
+            className="tl-marker-input"
+            style={{ left: Math.min(markerEdit.x, Math.max(0, size.width - 184)) }}
+            autoFocus
+            placeholder="Chapter title"
+            aria-label="Marker name"
+            value={markerEdit.value}
+            onChange={(e) => setMarkerEdit({ ...markerEdit, value: e.target.value })}
+            onKeyDown={(e) => {
+              // Typing here never reaches the editor shortcuts.
+              e.stopPropagation()
+              if (e.key === 'Enter') finishMarkerEdit(true)
+              else if (e.key === 'Escape') finishMarkerEdit(false)
+            }}
+            onBlur={() => finishMarkerEdit(true)}
+          />
+        )}
       </div>
       <div
         className="tl-headers"
@@ -1711,7 +1992,11 @@ export function Timeline(): React.JSX.Element {
               onDoubleClick={(e) => {
                 const { x, y } = local(e)
                 const hit = hitTest(x, y)
-                if (hit.kind === 'event' && hit.zone === 'gain') {
+                if (hit.kind === 'event' && hit.zone === 'envLine') {
+                  A.addEnvelopePoint(hit.event.id, envelopeTimeAt(hit.event, x - timeToX(hit.event.start, get().view)))
+                } else if (hit.kind === 'event' && hit.zone === 'envPoint' && hit.point !== undefined) {
+                  A.setEnvelopePointGain(hit.event.id, hit.point, 1)
+                } else if (hit.kind === 'event' && hit.zone === 'gain') {
                   // Back to 0 dB or fully opaque (with the selected events of that kind when the clip is among them).
                   const kind = hit.event.kind
                   const ids = get().selection.includes(hit.event.id) ? get().selection : [hit.event.id]
