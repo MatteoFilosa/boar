@@ -22,14 +22,29 @@ contextBridge.exposeInMainWorld('boar', {
   revealFile: (path: string): Promise<void> => ipcRenderer.invoke('shell:reveal', path),
   saveProject: (json: string, currentPath: string | null, saveAs: boolean): Promise<string | null> =>
     ipcRenderer.invoke('project:save', json, currentPath, saveAs),
-  openProject: (): Promise<{ path: string; json: string } | null> => ipcRenderer.invoke('project:open'),
+  openProject: (): Promise<unknown> => ipcRenderer.invoke('project:open'),
+  unpackProject: (archive: string): Promise<unknown> => ipcRenderer.invoke('project:unpack', archive),
+  packProject: (name: string, json: string, files: unknown, projectPath: string | null): Promise<unknown> =>
+    ipcRenderer.invoke('project:pack', name, json, files, projectPath),
+  mediaSizes: (paths: string[]): Promise<(number | null)[]> => ipcRenderer.invoke('media:sizes', paths),
+  chooseMediaFile: (wanted: unknown, others: unknown, extensions: string[], projectPath: string | null, replace: boolean): Promise<unknown> =>
+    ipcRenderer.invoke('media:chooseFile', wanted, others, extensions, projectPath, replace),
+  chooseMediaFolder: (wanted: unknown, others: unknown, projectPath: string | null): Promise<unknown> =>
+    ipcRenderer.invoke('media:chooseFolder', wanted, others, projectPath),
+  searchMediaFolder: (folder: string, wanted: unknown): Promise<unknown> => ipcRenderer.invoke('media:searchFolder', folder, wanted),
+  cancelPortable: (): Promise<void> => ipcRenderer.invoke('portable:cancel'),
+  onPortableProgress(callback: (progress: unknown) => void): () => void {
+    const listener = (_event: unknown, progress: unknown): void => callback(progress)
+    ipcRenderer.on('portable:progress', listener)
+    return () => ipcRenderer.removeListener('portable:progress', listener)
+  },
   saveTheme: (json: string, name: string): Promise<string | null> => ipcRenderer.invoke('theme:save', json, name),
-  takeLaunchProject: (): Promise<{ path: string; json: string } | null> => ipcRenderer.invoke('project:takeLaunch'),
-  openDroppedProject: (path: string): Promise<{ path: string; json: string }> => ipcRenderer.invoke('project:openDropped', path),
+  takeLaunchProject: (): Promise<unknown> => ipcRenderer.invoke('project:takeLaunch'),
+  openDroppedProject: (path: string): Promise<unknown> => ipcRenderer.invoke('project:openDropped', path),
   recentProjects: (): Promise<{ path: string; missing: boolean }[]> => ipcRenderer.invoke('project:recent'),
-  openRecentProject: (path: string): Promise<{ path: string; json: string }> => ipcRenderer.invoke('project:openRecent', path),
+  openRecentProject: (path: string): Promise<unknown> => ipcRenderer.invoke('project:openRecent', path),
   clearRecentProjects: (): Promise<void> => ipcRenderer.invoke('project:clearRecent'),
-  recoverAutosave: (): Promise<{ path: string | null; json: string; savedAt: number } | null> => ipcRenderer.invoke('autosave:recover'),
+  recoverAutosave: (): Promise<unknown> => ipcRenderer.invoke('autosave:recover'),
   writeAutosave: (json: string, projectPath: string | null): Promise<void> => ipcRenderer.invoke('autosave:write', json, projectPath),
   clearAutosave: (): Promise<void> => ipcRenderer.invoke('autosave:clear'),
   newWindow: (): void => ipcRenderer.send('app:newWindow'),

@@ -6,7 +6,7 @@ import { isElectron, mediaPathUrl } from '../platform'
 export function inputSource(media: MediaItem): Source {
   if (media.file) return new BlobSource(media.file)
   if (media.path && isElectron) return new UrlSource(mediaPathUrl(media.path))
-  throw new Error('file not available — re-import it to relink')
+  throw new Error('the file is not here: File › Missing Media finds it again')
 }
 
 export function canRead(media: MediaItem): boolean {

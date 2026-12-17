@@ -40,6 +40,7 @@ function useMenus(): Menu[] {
   const hasSelection = useEditor((s) => s.selection.length > 0)
   const hasTimeSelection = useEditor((s) => s.timeSelection !== null)
   const hasMarkers = useEditor((s) => s.project.markers.length > 0)
+  const hasMissing = useEditor((s) => s.media.some((m) => m.missing))
   const recent = useRecentProjects((s) => s.list)
   const quality = (q: PreviewQuality, label: string): Item => ({
     label,
@@ -73,9 +74,11 @@ function useMenus(): Menu[] {
         },
         { label: 'Save', command: 'saveProject' },
         { label: 'Save As...', command: 'saveProjectAs' },
+        ...(isElectron ? [{ label: 'Export Project with Media (ZIP)...', command: 'exportPackage' } as Item] : []),
         'separator',
         { label: 'Import Media...', command: 'importMedia' },
         { label: 'Import Captions (SRT, VTT)...', command: 'importCaptions' },
+        ...(isElectron ? [{ label: 'Missing Media...', command: 'missingMedia', disabled: !hasMissing } as Item] : []),
         ...(options.linkDownloads ? [{ label: 'Download from Link...', command: 'youtube' } as Item] : []),
         { label: 'Render As...', command: 'render' },
         { label: 'Save Snapshot to File...', command: 'saveSnapshot' },

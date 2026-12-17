@@ -160,7 +160,7 @@ export function useGlobalShortcuts(): void {
       }
       if (isTyping(e.target)) return
       // Floating tool windows (Pan/Crop) keep transport keys; modal dialogs block everything.
-      const floating = dialog?.kind === 'panCrop' || dialog?.kind === 'text' || dialog?.kind === 'mask' || dialog?.kind === 'fx' || dialog?.kind === 'transition' || dialog?.kind === 'silence' || dialog?.kind === 'youtube' || dialog?.kind === 'themes' || dialog?.kind === 'shortcuts'
+      const floating = dialog?.kind === 'panCrop' || dialog?.kind === 'text' || dialog?.kind === 'mask' || dialog?.kind === 'fx' || dialog?.kind === 'transition' || dialog?.kind === 'silence' || dialog?.kind === 'youtube' || dialog?.kind === 'themes' || dialog?.kind === 'missingMedia' || dialog?.kind === 'shortcuts'
       if (dialog && !floating) return
       // The shortcuts window is a legend to keep open while editing: every key works.
       const allowed = full ? FULL_SCREEN_ALLOWED : floating && dialog?.kind !== 'shortcuts' ? FLOATING_ALLOWED : null

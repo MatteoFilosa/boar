@@ -4,6 +4,8 @@ import { open, readFile, unlink, writeFile, type FileHandle } from 'node:fs/prom
 import { extname, join, relative, isAbsolute, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { allowMediaPaths, handleMediaProtocol, registerMediaScheme } from './media-protocol'
+import { type WantedMedia, resolveMedia } from './mediaFinder'
+import { type OpenedProject, allowArchive, registerPortableIpc, withRelativePaths } from './portable'
 import { registerCaptionIpc, whisperPath, whisperRuns } from './captions'
 import { registerLibraryIpc } from './library'
 import { registerWindowLink } from './windowLink'
@@ -258,6 +260,22 @@ const projectPaths = new Set<string>()
 const openFiles = new Map<number, FileHandle>()
 let nextFileId = 1
 
+/** Where the media of a project are now (null: not a project, which the renderer reports); they may be served. */
+async function projectMedia(json: string, path: string | null, searchRoot?: string): Promise<OpenedProject['media']> {
+  let media: WantedMedia[]
+  try {
+    const data = JSON.parse(json) as { media?: Partial<WantedMedia>[] }
+    media = (data.media ?? []).flatMap((m) =>
+      m && typeof m.id === 'string' && typeof m.name === 'string' ? [{ ...m, id: m.id, name: m.name, path: m.path ?? '', size: m.size ?? 0 }] : []
+    )
+  } catch {
+    return null
+  }
+  const resolved = await resolveMedia(path, media, searchRoot)
+  allowMediaPaths([...media.flatMap((m) => [m.path, m.convertedFrom ?? '']), ...Object.values(resolved.moved).map((m) => m.path)])
+  return resolved
+}
+
 function registerIpc(): void {
   ipcMain.handle('export:pick', async (event, suggestedName: string) => {
     const extension = extname(String(suggestedName)).slice(1).toLowerCase()
@@ -354,31 +372,33 @@ function registerIpc(): void {
       if (result.canceled || !result.filePath) return null
       path = result.filePath
     }
-    await writeFile(path, json, 'utf8')
+    await writeFile(path, await withRelativePaths(json, path), 'utf8')
     projectPaths.add(path)
     void addRecentProject(path)
     return path
   })
   // A project the user opened: its media may be served, and saving writes back to it.
-  const readProject = async (path: string): Promise<{ path: string; json: string }> => {
+  // Media that are not where it remembers them are looked for near it.
+  const readProject = async (path: string, searchRoot?: string): Promise<OpenedProject> => {
     const json = await readFile(path, 'utf8')
-    try {
-      const data = JSON.parse(json) as { media?: { path?: string; convertedFrom?: string }[] }
-      allowMediaPaths((data.media ?? []).flatMap((m) => [m.path ?? '', m.convertedFrom ?? '']))
-    } catch {
-      // Invalid file: the renderer reports it.
-    }
+    const media = await projectMedia(json, path, searchRoot)
     projectPaths.add(path)
     void addRecentProject(path)
-    return { path, json }
+    return { path, json, media }
   }
+  registerPortableIpc({ readProject, projectPaths, chosenPaths: userChosenPaths })
   ipcMain.handle('project:open', async (event) => {
-    const options = { title: 'Open Project', properties: ['openFile' as const], filters: [...filters, { name: 'All files', extensions: ['*'] }] }
+    const options = {
+      title: 'Open Project',
+      properties: ['openFile' as const],
+      // Zip files: a project exported with its media, or packed by hand.
+      filters: [{ name: 'Boar project', extensions: ['boar', 'zip'] }, { name: 'All files', extensions: ['*'] }]
+    }
     const win = BrowserWindow.fromWebContents(event.sender)
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     const path = result.filePaths[0]
     if (result.canceled || !path) return null
-    return readProject(path)
+    return allowArchive(path) ? { archive: path } : readProject(path)
   })
   // The project this window was opened for (Boar started with it, or the file manager sent it).
   ipcMain.handle('project:takeLaunch', async (event) => {
@@ -388,8 +408,9 @@ function registerIpc(): void {
   })
   // File › New Window.
   ipcMain.on('app:newWindow', () => createWindow())
-  // A .boar file dropped on the window.
+  // A .boar file, or a zip with a project in it, dropped on the window.
   ipcMain.handle('project:openDropped', async (_event, path: unknown) => {
+    if (typeof path === 'string' && allowArchive(path)) return { archive: path }
     if (typeof path !== 'string' || !isProjectFile(path)) throw new Error('Not a Boar project')
     return readProject(path)
   })
@@ -511,7 +532,7 @@ app.whenReady().then(() => {
   registerTranslateIpc()
   registerUpdateIpc()
   registerProxyIpc()
-  registerAutosaveIpc(projectPaths, smoke)
+  registerAutosaveIpc(projectPaths, projectMedia, smoke)
   registerLogIpc()
   // AI agents (MCP): not in smoke runs, which may overlap a running editor.
   if (!smoke) void registerMcp(editorWindow)

@@ -1,5 +1,6 @@
 import * as A from '../core/actions'
 import type { EventClipboard } from '../core/clipboard'
+import { NOT_FOUND } from '../core/relink'
 import { useEditor } from '../core/store'
 import { importPaths, track } from '../media/importer'
 import { canRead } from '../media/source'
@@ -17,7 +18,7 @@ export function pasteEvents(place?: A.PastePlace, clip?: EventClipboard): string
   const { ids, added } = A.pasteClipboard(place, clip)
   for (const m of added) {
     if (canRead(m)) void track(m)
-    else A.updateMedia(m.id, { status: 'error', error: 'file not available — import it again to relink' })
+    else A.updateMedia(m.id, { status: 'error', error: NOT_FOUND, missing: true })
   }
   return ids
 }

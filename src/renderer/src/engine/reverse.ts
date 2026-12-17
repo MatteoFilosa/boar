@@ -28,6 +28,7 @@ import { isGenerated, sourceLength } from '../core/timeline'
 import type { MediaItem, ReverseLink, TimelineEvent } from '../core/types'
 import { canRead, inputSource } from '../media/source'
 import { importFiles, importPaths } from '../media/importer'
+import { relinkMedia } from '../media/relink'
 import { bridge } from '../platform'
 import { encoderDelay } from './export'
 
@@ -299,6 +300,71 @@ async function openReversal(media: MediaItem, start: number, end: number, withVi
 
 const stemOf = (name: string): string => name.replace(/\.[^.]*$/, '') || 'Media'
 
+/** The reversed copy on disk of a part of a file (desktop app): one made earlier, else written now. */
+async function reversedFile(
+  media: MediaItem,
+  reversal: Reversal,
+  name: string,
+  withVideo: boolean,
+  onProgress: (seconds: number) => void,
+  isCancelled: () => boolean
+): Promise<string> {
+  const b = bridge!
+  // `-2`: copies written before the sound had a pre-roll click every stretch; they are made again.
+  const key = `${reversal.from.toFixed(6)}-${reversal.to.toFixed(6)}-${withVideo ? 'av' : 'a'}-2`
+  const existing = await b.findReversed(media.path, key, name)
+  if (existing) return existing
+  const id = await b.createReversed(media.path, key, name)
+  const writable = new WritableStream<StreamTargetChunk>({ write: (chunk) => b.writeProxy(id, chunk.position, chunk.data) })
+  try {
+    await reversal.write(new StreamTarget(writable, { chunked: true }), onProgress, isCancelled)
+    return await b.finishProxy(id)
+  } catch (err) {
+    await b.abortProxy(id).catch(() => undefined)
+    throw err
+  }
+}
+
+/** The file a missing reversed copy can be made from again, when it is there. */
+export function reversedOriginal(media: MediaItem): MediaItem | undefined {
+  const original = media.reverseOf && mediaById(media.reverseOf.mediaId)
+  return bridge && media.missing && original?.status === 'ready' && original.path ? original : undefined
+}
+
+/** Makes a reversed copy that is gone again (a project from another PC, without Boar's own files). */
+export async function remakeReversed(mediaId: string): Promise<void> {
+  const media = mediaById(mediaId)
+  const original = media && reversedOriginal(media)
+  if (!media?.reverseOf || !original || media.convertProgress !== undefined) return
+  const start = flicksToSeconds(media.reverseOf.start)
+  const end = flicksToSeconds(media.reverseOf.end)
+  const withVideo = !/\.m4a$/i.test(media.name)
+  A.updateMedia(mediaId, { convertProgress: 0 })
+  try {
+    const reversal = await openReversal(original, start, end, withVideo)
+    try {
+      let done = 0
+      const path = await reversedFile(
+        original,
+        reversal,
+        media.name,
+        withVideo,
+        (seconds) => {
+          done += seconds
+          if (mediaById(mediaId)) A.updateMedia(mediaId, { convertProgress: Math.min(0.99, done / Math.max(1e-6, end - start)) })
+        },
+        () => !mediaById(mediaId)
+      )
+      await relinkMedia(mediaId, { path, size: 0 })
+    } finally {
+      reversal.dispose()
+    }
+  } catch (err) {
+    if (mediaById(mediaId)) A.updateMedia(mediaId, { convertProgress: undefined })
+    if (!(err instanceof ReverseCancelled)) A.setStatus(`Cannot make ${media.name} again: ${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
 /** Writes the reversed copy and imports it; reuses one made earlier for the same part of the same file. */
 async function makeReversedCopy(
   media: MediaItem,
@@ -311,24 +377,10 @@ async function makeReversedCopy(
   const reversal = await openReversal(media, start, end, withVideo)
   const name = `${stemOf(media.name)} (reversed).${withVideo && media.hasVideo ? 'mp4' : 'm4a'}`
   const link: ReverseLink = { mediaId: media.id, start: secondsToFlicks(reversal.start), end: secondsToFlicks(reversal.end) }
-  // `-2`: copies written before the sound had a pre-roll click every stretch; they are made again.
-  const key = `${reversal.from.toFixed(6)}-${reversal.to.toFixed(6)}-${withVideo ? 'av' : 'a'}-2`
   let imported: MediaItem | null
   try {
     if (bridge && media.path) {
-      let path = await bridge.findReversed(media.path, key, name)
-      if (!path) {
-        const id = await bridge.createReversed(media.path, key, name)
-        const writable = new WritableStream<StreamTargetChunk>({ write: (chunk) => bridge!.writeProxy(id, chunk.position, chunk.data) })
-        try {
-          await reversal.write(new StreamTarget(writable, { chunked: true }), onProgress, isCancelled)
-          path = await bridge.finishProxy(id)
-        } catch (err) {
-          await bridge.abortProxy(id).catch(() => undefined)
-          throw err
-        }
-      }
-      imported = await importPaths([path])[0]
+      imported = await importPaths([await reversedFile(media, reversal, name, withVideo, onProgress, isCancelled)])[0]
     } else {
       // Browser: the copy lives in memory, like the files imported there.
       const target = new BufferTarget()

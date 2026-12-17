@@ -120,6 +120,8 @@ export interface MediaItem {
   size: number
   status: 'analyzing' | 'ready' | 'error'
   error: string
+  /** There is no file at `path` (status is 'error'): File › Missing Media points it at its new place. */
+  missing?: boolean
   /** Playable length. 0 for still images (they can be stretched freely). */
   duration: Flicks
   hasVideo: boolean

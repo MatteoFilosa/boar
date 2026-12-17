@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { FileText, FolderOpen, X } from 'lucide-react'
 import * as A from '../core/actions'
+import { missingInRange } from '../core/relink'
 import { useEditor } from '../core/store'
 import { flicksToSeconds, formatTimecode, fps, rateLabel } from '../core/time'
 import { mixedTracks, projectEnd } from '../core/timeline'
@@ -80,12 +81,14 @@ function overallProgress({ phase, progress }: ExportProgress, withAudio: boolean
 
 export function RenderDialog(): React.JSX.Element {
   const project = useEditor((s) => s.project)
+  const media = useEditor((s) => s.media)
   const options = useEditor((s) => s.options)
   const selection = useEditor((s) => s.timeSelection)
   const [selectionOnly, setSelectionOnly] = useState(selection !== null)
   const { width, height, frameRate } = project.settings
   const range = selectionOnly && selection ? selection : { start: 0, end: projectEnd(project) }
   const end = range.end - range.start
+  const missing = missingInRange(media, project, range.start, range.end)
   const [support, setSupport] = useState<Record<ExportCodec, EncoderSupport> | null>(null)
   const [audioCodecs, setAudioCodecs] = useState<Record<ExportAudioCodec, boolean> | null>(null)
   const [card] = useState(graphicsCard)
@@ -428,6 +431,18 @@ export function RenderDialog(): React.JSX.Element {
               )}
             </span>
           </div>
+
+          {missing.length > 0 && state.kind !== 'running' && (
+            <div className="render-result note">
+              <span>
+                {missing.length === 1 ? `${missing[0].name} is missing` : `${missing.length} files used here are missing`}: the render goes without{' '}
+                {missing.length === 1 ? 'it' : 'them'}.
+              </span>
+              <button className="btn small" onClick={() => A.openDialog({ kind: 'missingMedia' })}>
+                Missing Media...
+              </button>
+            </div>
+          )}
 
           {/* One bar for the run and its end, so the boar runs the last stretch to the flag. */}
           {(state.kind === 'running' || state.kind === 'done') && (

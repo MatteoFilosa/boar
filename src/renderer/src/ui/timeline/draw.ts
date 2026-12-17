@@ -531,7 +531,7 @@ function drawFxButton(ctx: CanvasRenderingContext2D, x: number, y: number, size:
 }
 
 function eventLabel(e: TimelineEvent, media: MediaItem | undefined): string {
-  const parts = [e.text ? 'Text' : e.shape ? 'Shape' : (media?.name ?? 'Missing media')]
+  const parts = [e.text ? 'Text' : e.shape ? 'Shape' : (media ? `${media.missing ? 'Missing: ' : ''}${media.name}` : 'Missing media')]
   if (e.rate !== 1 && !e.text && !e.shape) parts.push(formatRate(e.rate))
   if (e.gain !== 1) parts.push(formatLevel(e.kind, e.gain))
   return parts.join('  ·  ')

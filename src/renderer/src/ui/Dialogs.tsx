@@ -24,6 +24,8 @@ import { TranslateDialog } from './TranslateDialog'
 import { ExportCaptionsDialog } from './ExportCaptionsDialog'
 import { RecordWindow } from './RecordWindow'
 import { ReverseDialog } from './ReverseDialog'
+import { MissingMediaDialog } from './MissingMediaDialog'
+import { PackageDialog, UnpackDialog } from './PackageDialog'
 import { AutoZoomDialog } from './AutoZoomDialog'
 import { AgentDialog } from './AgentDialog'
 import { UpdateDialog } from './UpdateDialog'
@@ -348,6 +350,12 @@ export function Dialogs(): React.JSX.Element | null {
       return <ReverseDialog />
     case 'translate':
       return <TranslateDialog trackId={dialog.trackId} />
+    case 'missingMedia':
+      return <MissingMediaDialog />
+    case 'package':
+      return <PackageDialog />
+    case 'unpack':
+      return <UnpackDialog archive={dialog.archive} error={dialog.error} />
     case 'record':
       return <RecordWindow />
     case 'exportCaptions':

@@ -7,8 +7,10 @@ import { normalizeShape } from './shapes'
 import { normalizeMask } from './mask'
 import { DEFAULT_FADE_CURVE, clampRate, isFadeCurve } from './fades'
 import { upgradeFx } from './fx'
+import { baseName, pathKey, portableName } from '../../../shared/paths'
+import type { PackedFile } from '../platform'
 
-/** On-disk format of a .boar project. Media are referenced by absolute path. */
+/** On-disk format of a .boar project. Media are referenced by absolute path (relative to the project file in a package). */
 export interface ProjectFileV1 {
   app: 'Boar'
   version: 1
@@ -27,6 +29,8 @@ export interface SavedMedia {
   kind: MediaKind
   path: string
   size: number
+  /** Its path from the project file, written by the main process on save (src/main/portable.ts). */
+  relativePath?: string
   /** Reversed copy of another media file (Reverse). */
   reverseOf?: ReverseLink
   /** Converted copy of this camcorder file. */
@@ -82,7 +86,8 @@ export function serializeProject(
   shorts: ShortCandidate[] = []
 ): string {
   const used = new Set(project.events.map((e) => e.mediaId))
-  const saved = media.filter((m) => m.status !== 'error' || used.has(m.id))
+  // Missing files stay listed: they may be there on the PC the project came from.
+  const saved = media.filter((m) => m.status !== 'error' || m.missing || used.has(m.id))
   const file: ProjectFileV1 = {
     app: 'Boar',
     version: 1,
@@ -94,6 +99,61 @@ export function serializeProject(
     shorts
   }
   return JSON.stringify(file, null, 1)
+}
+
+/** Ids of the media the timeline plays. */
+export const usedMediaIds = (project: Project): Set<string> => new Set(project.events.map((e) => e.mediaId).filter(Boolean))
+
+/** Folder of the media inside a package. */
+const PACKAGE_FOLDER = 'Media'
+
+export interface PackedProject {
+  json: string
+  /** Files to put in the package, by name inside it. */
+  files: PackedFile[]
+  /** Names of media that have no file to pack. */
+  leftOut: string[]
+}
+
+/**
+ * The project as it goes in a package (Export Project with Media): its media
+ * are named by their place in the package, so it opens wherever it is unpacked.
+ */
+export function packProject(
+  project: Project,
+  media: readonly MediaItem[],
+  transcripts: Record<string, MediaTranscript> = {},
+  shorts: ShortCandidate[] = [],
+  onlyUsed = false
+): PackedProject {
+  const used = usedMediaIds(project)
+  const files: PackedFile[] = []
+  const leftOut: string[] = []
+  const names = new Set<string>()
+  const byPath = new Map<string, string>()
+  const packed = media
+    .filter((m) => (onlyUsed ? used.has(m.id) : m.status !== 'error' || m.missing || used.has(m.id)))
+    .map((m): MediaItem => {
+      if (!m.path || m.missing) {
+        leftOut.push(m.name)
+        return m
+      }
+      let name = byPath.get(pathKey(m.path))
+      if (!name) {
+        const file = portableName(baseName(m.path))
+        const dot = file.lastIndexOf('.')
+        const [stem, ext] = dot > 0 ? [file.slice(0, dot), file.slice(dot)] : [file, '']
+        let free = file
+        for (let n = 2; names.has(free.toLowerCase()); n++) free = `${stem} (${n})${ext}`
+        names.add(free.toLowerCase())
+        name = `${PACKAGE_FOLDER}/${free}`
+        byPath.set(pathKey(m.path), name)
+        files.push({ name, path: m.path })
+      }
+      // The camcorder file behind a copy stays home: only its name goes along.
+      return { ...m, path: name, ...(m.convertedFrom ? { convertedFrom: baseName(m.convertedFrom) } : {}) }
+    })
+  return { json: serializeProject(project, packed, transcripts, shorts), files, leftOut }
 }
 
 /** Parses and normalizes a project file, filling fields added after it was saved. */

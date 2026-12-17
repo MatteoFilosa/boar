@@ -23,6 +23,8 @@ interface Entry {
 const KEYWORDS: Partial<Record<CommandId, string>> = {
   render: 'export encode save video mp4 output',
   importMedia: 'add files open video audio image photo',
+  exportPackage: 'zip package collect pack archive media share transfer move another pc computer send friend copy',
+  missingMedia: 'relink locate find lost offline moved path folder replace reconnect files',
   properties: 'settings resolution size frame rate fps sample rate',
   split: 'cut razor blade',
   deleteSelection: 'remove erase',

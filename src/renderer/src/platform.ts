@@ -32,25 +32,48 @@ export interface BoarBridge {
   revealFile(path: string): Promise<void>
   /** Writes a project, asking for a path when there is none (or saveAs). Null if cancelled. */
   saveProject(json: string, currentPath: string | null, saveAs: boolean): Promise<string | null>
-  openProject(): Promise<{ path: string; json: string } | null>
+  /** The project the user picked, or a zip file to unpack (unpackProject). Null if cancelled. */
+  openProject(): Promise<OpenedProject | { archive: string } | null>
+  /** Asks where to unpack a zip the user opened and reads the project in it. Null if cancelled. Progress: onPortableProgress. */
+  unpackProject(archive: string): Promise<OpenedProject | null>
+  /** Asks where to save, then writes a zip with the project and its media (name inside it, path on disk). Null if cancelled. */
+  packProject(name: string, json: string, files: PackedFile[], projectPath: string | null): Promise<{ path: string; size: number } | null>
+  /** Sizes of files on disk; null for the ones that are not there. */
+  mediaSizes(paths: string[]): Promise<(number | null)[]>
+  /** The user points at the file of a media item; `found`: `others` that moved along with it. */
+  chooseMediaFile(
+    wanted: WantedMedia,
+    others: WantedMedia[],
+    extensions: string[],
+    projectPath: string | null,
+    /** The file is there: another one takes its place. */
+    replace: boolean
+  ): Promise<{ path: string; size: number; found: Record<string, FoundMedia> } | null>
+  /** The user points at a folder to look for media in (subfolders too); `others` are found when they moved along. */
+  chooseMediaFolder(wanted: WantedMedia[], others: WantedMedia[], projectPath: string | null): Promise<(MediaSearch & { folder: string }) | null>
+  /** The same search in a folder an agent named. */
+  searchMediaFolder(folder: string, wanted: WantedMedia[]): Promise<MediaSearch>
+  /** Stops packing, unpacking or searching. */
+  cancelPortable(): Promise<void>
+  onPortableProgress(callback: (progress: PortableProgress) => void): () => void
   /** Writes a theme file where the user picks. Null if cancelled. */
   saveTheme(json: string, name: string): Promise<string | null>
   /** The project this window was opened for, by the file manager or at start (taken once). */
-  takeLaunchProject(): Promise<{ path: string; json: string } | null>
+  takeLaunchProject(): Promise<OpenedProject | null>
   /** Opens another editor window (same process, shared settings). */
   newWindow(): void
-  /** Reads a .boar file dropped on the window. */
-  openDroppedProject(path: string): Promise<{ path: string; json: string }>
+  /** Reads a .boar file dropped on the window (a zip file comes back to be unpacked). */
+  openDroppedProject(path: string): Promise<OpenedProject | { archive: string }>
   /** File › Open Recent, newest first (src/main/recent.ts). */
   recentProjects(): Promise<{ path: string; missing: boolean }[]>
   /** Reads a project on the recent list. */
-  openRecentProject(path: string): Promise<{ path: string; json: string }>
+  openRecentProject(path: string): Promise<OpenedProject>
   clearRecentProjects(): Promise<void>
   /**
    * Starts this page's autosave session and offers the copy a crash left behind
    * (the main process asks the user); null when there is none or it was declined.
    */
-  recoverAutosave(): Promise<{ path: string | null; json: string; savedAt: number } | null>
+  recoverAutosave(): Promise<{ path: string | null; json: string; savedAt: number; media: ResolvedMedia | null } | null>
   /** Keeps a copy of the project with unsaved changes for crash recovery (src/main/autosave.ts). */
   writeAutosave(json: string, projectPath: string | null): Promise<void>
   /** Nothing unsaved any more: deletes the copy. */
@@ -158,6 +181,56 @@ export interface BoarBridge {
   installUpdate(now: boolean): Promise<void>
   openUpdatePage(): Promise<void>
   onUpdateProgress(callback: (progress: number) => void): () => void
+}
+
+/** Keep in sync with src/main/mediaFinder.ts and src/main/portable.ts. */
+export interface WantedMedia {
+  id: string
+  name: string
+  path: string
+  /** Bytes; 0 = not known. */
+  size: number
+  convertedFrom?: string
+}
+
+export interface FoundMedia {
+  path: string
+  size: number
+  /** Same name, but not the size the project remembers. */
+  otherSize?: boolean
+  /** The camcorder file itself, not the copy made of it. */
+  original?: boolean
+}
+
+export interface MediaSearch {
+  found: Record<string, FoundMedia>
+  /** Several different files with that name. */
+  ambiguous: Record<string, string[]>
+}
+
+/** Where the media of a project being opened are. */
+export interface ResolvedMedia {
+  moved: Record<string, FoundMedia>
+  missing: string[]
+  sizes: Record<string, number>
+}
+
+export interface OpenedProject {
+  path: string
+  json: string
+  media: ResolvedMedia | null
+}
+
+export interface PackedFile {
+  name: string
+  path: string
+}
+
+/** Bytes done of packing or unpacking; total 0 while searching (no end known). */
+export interface PortableProgress {
+  done: number
+  total: number
+  label: string
 }
 
 export interface SystemInfo {

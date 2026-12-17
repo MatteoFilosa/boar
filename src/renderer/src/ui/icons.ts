@@ -72,7 +72,9 @@ import {
   FileDown,
   Subtitles,
   Spline,
-  Mic
+  Mic,
+  Package,
+  FolderSearch
 } from 'lucide-react'
 import type { CommandId } from './commands'
 
@@ -83,6 +85,8 @@ export const COMMAND_ICONS: Partial<Record<CommandId, LucideIcon>> = {
   openProject: FolderOpen,
   saveProject: Save,
   saveProjectAs: SaveAll,
+  exportPackage: Package,
+  missingMedia: FolderSearch,
   importMedia: Import,
   properties: Settings,
   saveSnapshot: ImageDown,

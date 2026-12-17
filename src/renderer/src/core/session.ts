@@ -1,13 +1,16 @@
 import { create } from 'zustand'
-import { setStatus, updateMedia } from './actions'
-import { mediaItemFromSaved, parseProject, serializeProject } from './projectFile'
+import { closeDialog, openDialog, setStatus, updateMedia } from './actions'
+import { mediaItemFromSaved, parseProject, serializeProject, usedMediaIds } from './projectFile'
+import { NOT_FOUND, placeSaved } from './relink'
 import { adoptRecoveredCopy } from './autosave'
 import { emptyProject, hasUnsavedChanges, mediaKey, useEditor } from './store'
 import type { MediaItem } from './types'
 import { dropMediaCache } from '../media/cache'
 import { track } from '../media/importer'
 import { canRead } from '../media/source'
-import { bridge, mediaPathUrl } from '../platform'
+import { type OpenedProject, type ResolvedMedia, bridge, mediaPathUrl } from '../platform'
+import { describeError, logLine } from '../log'
+import { baseName } from '../../../shared/paths'
 import { getEngine } from '../engine/preview'
 
 const get = useEditor.getState
@@ -62,23 +65,64 @@ function pickProjectInBrowser(): Promise<{ path: string; json: string } | null> 
   })
 }
 
-/** Opens a .boar project (Ctrl+O) and reconnects its media files. */
+/** What opening gave: a project, or a zip file to unpack first. */
+async function openResult(opened: OpenedProject | { archive: string } | { path: string; json: string } | null): Promise<void> {
+  if (!opened) return
+  if ('archive' in opened) await openArchive(opened.archive)
+  else loadProject(opened)
+}
+
+/** A zip file with a project in it: unpacks it where the user picks and opens the project. */
+async function openArchive(archive: string): Promise<void> {
+  const b = bridge
+  if (!b) return
+  const name = baseName(archive)
+  openDialog({ kind: 'unpack', archive })
+  // Closing the window (Esc too) stops the unpacking.
+  const off = useEditor.subscribe((s) => {
+    if (s.dialog?.kind === 'unpack') return
+    off()
+    void b.cancelPortable()
+  })
+  try {
+    const opened = await b.unpackProject(archive)
+    off()
+    if (get().dialog?.kind === 'unpack') closeDialog()
+    if (opened) loadProject(opened)
+    else setStatus(`${name} was not unpacked`)
+  } catch (err) {
+    off()
+    if (get().dialog?.kind === 'unpack') closeDialog()
+    logLine('error', `Unpacking ${archive} failed: ${describeError(err)}`)
+    setStatus(`Cannot open ${name}: ${ipcMessage(err)}`)
+    openDialog({ kind: 'unpack', archive, error: ipcMessage(err) })
+  }
+}
+
+/** What went wrong, without the words Electron puts before errors of the main process. */
+export const ipcMessage = (err: unknown): string =>
+  err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err)
+
+/** Opens a .boar project (Ctrl+O), or a zip file with one, and reconnects its media files. */
 export async function openProject(): Promise<void> {
   if (get().playing) return
   if (isDirty() && !window.confirm('The project has unsaved changes. Discard them?')) return
-  const opened = bridge ? await bridge.openProject() : await pickProjectInBrowser()
-  if (opened) loadProject(opened)
+  await openResult(bridge ? await bridge.openProject() : await pickProjectInBrowser())
 }
 
-/** A project file dropped on the window. */
+/** A project file (or a zip file with one) dropped on the window. */
 export async function openDroppedProject(file: File): Promise<void> {
   const path = bridge?.pathForFile(file)
+  if (!bridge && /\.zip$/i.test(file.name)) {
+    setStatus('Opening a project from a zip file needs the desktop app')
+    return
+  }
   getEngine().pause()
   if (isDirty() && !window.confirm(`The project has unsaved changes. Discard them and open ${file.name}?`)) return
   try {
-    loadProject(bridge && path ? await bridge.openDroppedProject(path) : { path: file.name, json: await file.text() })
+    await openResult(bridge && path ? await bridge.openDroppedProject(path) : { path: file.name, json: await file.text() })
   } catch (err) {
-    setStatus(`Cannot open ${file.name}: ${err instanceof Error ? err.message : String(err)}`)
+    setStatus(`Cannot open ${file.name}: ${ipcMessage(err)}`)
   }
 }
 
@@ -113,7 +157,7 @@ export async function openRecentProject(path: string): Promise<void> {
   try {
     loadProject(await bridge.openRecentProject(path))
   } catch (err) {
-    setStatus(`Cannot open ${path}: ${err instanceof Error ? err.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, '') : String(err)}`)
+    setStatus(`Cannot open ${path}: ${ipcMessage(err)}`)
     void refreshRecentProjects()
   }
 }
@@ -161,7 +205,7 @@ export function startLaunchProjects(): void {
 }
 
 /** Shows a project file; `recoveredAt` marks an autosaved copy, which opens with unsaved changes. */
-function loadProject(opened: { path: string | null; json: string }, recoveredAt?: number): void {
+function loadProject(opened: { path: string | null; json: string; media?: ResolvedMedia | null }, recoveredAt?: number): void {
   let parsed: ReturnType<typeof parseProject>
   try {
     parsed = parseProject(opened.json)
@@ -174,7 +218,12 @@ function loadProject(opened: { path: string | null; json: string }, recoveredAt?
     if (m.poster.startsWith('blob:') && m.poster !== m.url) URL.revokeObjectURL(m.poster)
     dropMediaCache(m.id)
   }
-  const media: MediaItem[] = parsed.media.map((saved) => mediaItemFromSaved(saved, saved.path && bridge ? mediaPathUrl(saved.path) : ''))
+  const media: MediaItem[] = parsed.media.map((m) => {
+    const saved = placeSaved(m, opened.media)
+    return mediaItemFromSaved(saved, saved.path && bridge ? mediaPathUrl(saved.path) : '')
+  })
+  const missing = new Set(opened.media?.missing)
+  const moved = Object.keys(opened.media?.moved ?? {}).length
   const recovered = recoveredAt !== undefined
   set({
     project: parsed.project,
@@ -202,11 +251,22 @@ function loadProject(opened: { path: string | null; json: string }, recoveredAt?
       : `Opened ${opened.path}`
   )
   if (!recovered) void refreshRecentProjects()
+  const reading: Promise<unknown>[] = []
   for (const m of media) {
-    if (!canRead(m)) {
-      updateMedia(m.id, { status: 'error', error: 'file not available — import it again to relink' })
-      continue
-    }
-    void track(m)
+    if (!canRead(m) || missing.has(m.id)) updateMedia(m.id, { status: 'error', error: NOT_FOUND, missing: true })
+    else reading.push(track(m))
+  }
+  // Only files the timeline plays are worth a window; Project Media marks the others.
+  const used = usedMediaIds(parsed.project)
+  if (bridge && media.some((m) => missing.has(m.id) && used.has(m.id))) openDialog({ kind: 'missingMedia' })
+  if (moved || missing.size) {
+    logLine('info', `Opened ${opened.path ?? 'a project'}: ${moved} media found in another place, ${missing.size} missing`)
+    const found = moved ? [`${moved} media file${moved > 1 ? 's' : ''} found in ${moved > 1 ? 'their' : 'its'} new place`] : []
+    const lost = missing.size ? [`${missing.size} not found (File › Missing Media)`] : []
+    const { project } = get()
+    // Reading the files writes in the status bar: this goes last.
+    void Promise.allSettled(reading).then(() => {
+      if (get().project === project) setStatus(`Opened ${projectName(opened.path)}: ${[...found, ...lost].join(', ')}`)
+    })
   }
 }

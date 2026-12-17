@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { unlinkSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { allowMediaPaths } from './media-protocol'
+import type { ResolvedMedia } from './mediaFinder'
 
 // Crash recovery. While the project has unsaved changes the renderer sends a
 // copy of it now and then (core/autosave.ts), kept in userData/Autosave as
@@ -23,6 +23,7 @@ export interface RecoveredProject {
   path: string | null
   json: string
   savedAt: number
+  media: ResolvedMedia | null
 }
 
 /** Copies left this long are not offered any more (and are deleted). */
@@ -97,9 +98,14 @@ export function abandonAutosaveSession(webContentsId: number): void {
 
 /**
  * @param projectPaths project files the user opened or saved in this run (saving writes back to them)
+ * @param projectMedia finds a project's media and lets them be served
  * @param smoke smoke-test run: no questions
  */
-export function registerAutosaveIpc(projectPaths: Set<string>, smoke: boolean): void {
+export function registerAutosaveIpc(
+  projectPaths: Set<string>,
+  projectMedia: (json: string, path: string | null) => Promise<ResolvedMedia | null>,
+  smoke: boolean
+): void {
   let asking = false
 
   // Called once by each page when it starts: a new session, and the copies left by earlier ones.
@@ -131,19 +137,14 @@ export function registerAutosaveIpc(projectPaths: Set<string>, smoke: boolean): 
           continue
         }
         const json = await readFile(join(folder(), `${name}.boar`), 'utf8')
-        try {
-          const data = JSON.parse(json) as { media?: { path?: string; convertedFrom?: string }[] }
-          allowMediaPaths((data.media ?? []).flatMap((m) => [m.path ?? '', m.convertedFrom ?? '']))
-        } catch {
-          // Damaged copy: the renderer reports it.
-        }
+        const media = await projectMedia(json, meta.projectPath)
         if (meta.projectPath) projectPaths.add(meta.projectPath)
         // The copy becomes this page's own: kept until the next autosave replaces it.
         if (sessions.get(id) === session) {
           await rename(join(folder(), `${name}.boar`), join(folder(), `${session}.boar`)).catch(() => undefined)
           await rename(join(folder(), `${name}.json`), join(folder(), `${session}.json`)).catch(() => undefined)
         }
-        return { path: meta.projectPath, json, savedAt: meta.savedAt }
+        return { path: meta.projectPath, json, savedAt: meta.savedAt, media }
       }
       return null
     } finally {

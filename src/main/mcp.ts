@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { allowMediaPaths } from './media-protocol'
 import { isMediaFile } from './library'
+import { allowSearchFolder } from './portable'
 import { mcpBundle } from './mcpBundle'
 
 // MCP server (Streamable HTTP, stateless, JSON responses) on 127.0.0.1 with a
@@ -53,7 +54,7 @@ const INSTRUCTIONS =
   'Every edit is one undo step in the editor (undo tool or Ctrl+Z). Prefer few, precise edits; tell the user what you changed.'
 
 /** Tools that read files by path (`path` or `paths` arguments). */
-const PATH_TOOLS = new Set(['import_media', 'add_media', 'media_info', 'look_at_media', 'freeze_frame', 'timelapse', 'import_captions'])
+const PATH_TOOLS = new Set(['import_media', 'add_media', 'media_info', 'look_at_media', 'freeze_frame', 'timelapse', 'import_captions', 'relink_media'])
 /** Subtitle files import_captions reads. */
 const isSubtitleFile = (path: string): boolean => /\.(srt|vtt)$/i.test(path)
 
@@ -178,6 +179,7 @@ async function handleRpc(message: RpcMessage): Promise<object | null> {
         if (typeof params.name === 'string' && PATH_TOOLS.has(params.name)) {
           const paths = [...(Array.isArray(args.paths) ? args.paths : []), args.path]
           allowMediaPaths(paths.filter((p): p is string => typeof p === 'string' && isAbsolute(p) && (isMediaFile(p) || isSubtitleFile(p)) && existsSync(p)))
+          if (params.name === 'relink_media' && typeof args.folder === 'string') allowSearchFolder(args.folder)
         }
         // Long tools (transcription, analysis) may take minutes.
         return result(id, await askEditor('call', { name: params.name, arguments: args }, 20 * 60_000))

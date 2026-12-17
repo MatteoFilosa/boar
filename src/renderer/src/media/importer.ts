@@ -8,10 +8,11 @@ import {
 } from 'mediabunny'
 import { addMediaItem, setStatus, updateMedia } from '../core/actions'
 import { mediaById, useEditor } from '../core/store'
-import { canRead, inputSource } from './source'
+import { inputSource } from './source'
 import { uid } from '../core/ids'
 import { secondsToFlicks } from '../core/time'
 import type { MediaItem, MediaKind } from '../core/types'
+import { NOT_FOUND, missingMatch } from '../core/relink'
 import { bridge, mediaPathUrl } from '../platform'
 import { type AnimatedImage, animationCache, imageCache, notifyMediaCache, peakCache, thumbCache, type Peaks, type ThumbStrip } from './cache'
 import { isSlowToSeek, setUpProxy } from './proxy'
@@ -41,6 +42,10 @@ export function kindOfName(name: string): MediaKind | null {
   if (AUDIO_EXT.includes(ext)) return 'audio'
   return null
 }
+
+/** File extensions a media item of this kind can be read from (sound also comes from video files). */
+export const extensionsOf = (kind: MediaKind): string[] =>
+  kind === 'image' ? IMAGE_EXT : kind === 'video' ? VIDEO_EXT : [...AUDIO_EXT, ...VIDEO_EXT]
 
 const MIME_EXT: Record<string, string> = {
   'image/jpeg': 'jpg',
@@ -148,8 +153,8 @@ export function importPaths(paths: string[]): Promise<MediaItem | null>[] {
 export function importFiles(files: Iterable<File>): Promise<MediaItem | null>[] {
   const pending: Promise<MediaItem | null>[] = []
   for (const file of files) {
-    // A project file opens the project instead (loaded lazily: the session imports this module).
-    if (/\.boar$/i.test(file.name)) {
+    // A project file (or a zip with one in it) opens the project instead (loaded lazily: the session imports this module).
+    if (/\.(boar|zip)$/i.test(file.name)) {
       void import('../core/session').then((session) => session.openDroppedProject(file))
       continue
     }
@@ -166,12 +171,20 @@ export function importFiles(files: Iterable<File>): Promise<MediaItem | null>[] 
     const url = URL.createObjectURL(file)
     // A project opened without its files (browser, or moved files): importing a
     // file with the same name and size relinks it instead of adding a duplicate.
-    const missing = useEditor
-      .getState()
-      .media.find((m) => !canRead(m) && m.name === file.name && (m.size === 0 || m.size === file.size))
     const path = bridge?.pathForFile(file) ?? ''
+    const missing = missingMatch(useEditor.getState().media, { name: file.name, size: file.size, path })
     if (missing) {
-      updateMedia(missing.id, { file, url, size: file.size, status: 'analyzing', error: '', path })
+      updateMedia(missing.id, {
+        file,
+        url,
+        size: file.size,
+        status: 'analyzing',
+        error: '',
+        missing: undefined,
+        path,
+        // The camcorder file came back, not the copy made of it.
+        convertedFrom: undefined
+      })
       if (!path) void keepCopy(missing.id, file)
       pending.push(track(mediaById(missing.id) as MediaItem))
       continue
@@ -217,9 +230,11 @@ export function track(item: MediaItem): Promise<MediaItem | null> {
       else setStatus(silent ? `Imported ${item.name} without sound: its audio (${ready.audioCodec}) cannot be decoded here` : `Imported ${item.name}`)
       return ready && ready.status === 'ready' ? ready : null
     },
-    (err: unknown) => {
-      const message = err instanceof Error ? err.message : String(err)
-      updateMedia(item.id, { status: 'error', error: message })
+    async (err: unknown) => {
+      const gone = await bridge?.mediaSizes([mediaById(item.id)?.path ?? '']).catch(() => [0])
+      const missing = !item.file && gone?.[0] === null
+      const message = missing ? NOT_FOUND : err instanceof Error ? err.message : String(err)
+      updateMedia(item.id, { status: 'error', error: message, missing: missing || undefined })
       setStatus(`Cannot use ${item.name}: ${message}`)
       return null
     }
@@ -308,8 +323,8 @@ async function analyzeMedia(item: MediaItem): Promise<string | null> {
           })
       )
     }
-    if (video && videoOk) jobs.push(pictureTurns(() => buildThumbnails(item.id, video, Math.max(0, first), seconds)))
-    if (audio && audioOk) jobs.push(soundTurns(() => buildPeaks(item.id, audio, Math.max(0, first), seconds)))
+    if (video && videoOk) jobs.push(pictureTurns(() => buildThumbnails(item, video, Math.max(0, first), seconds)))
+    if (audio && audioOk) jobs.push(soundTurns(() => buildPeaks(item, audio, Math.max(0, first), seconds)))
     keepInput = true
     void Promise.allSettled(jobs).then(() => input.dispose())
   } finally {
@@ -381,14 +396,18 @@ async function canvasToUrl(canvas: HTMLCanvasElement | OffscreenCanvas): Promise
   return blob ? URL.createObjectURL(blob) : ''
 }
 
+/** The item still plays the file it had when its job was queued (not removed, not pointed at another file). */
+const sameFile = (item: MediaItem): boolean => mediaById(item.id)?.url === item.url
+
 async function buildThumbnails(
-  mediaId: string,
+  item: MediaItem,
   video: InputVideoTrack,
   first: number,
   seconds: number
 ): Promise<void> {
+  const mediaId = item.id
   // Removed while waiting for its turn (another project opened).
-  if (!mediaById(mediaId)) return
+  if (!sameFile(item)) return
   const aspect = video.displayWidth / video.displayHeight || 16 / 9
   const height = 72
   const width = Math.max(8, Math.round(height * aspect))
@@ -399,12 +418,12 @@ async function buildThumbnails(
   const sink = new CanvasSink(video, { width, height, fit: 'fill' })
   let produced = 0
   for await (const wrapped of sink.canvasesAtTimestamps(times)) {
-    if (!thumbCache.has(mediaId)) return
+    if (thumbCache.get(mediaId) !== strip) return
     if (!wrapped) continue
     strip.thumbs.push({ time: Math.max(0, wrapped.timestamp - first), image: wrapped.canvas })
     if (++produced === 1) {
       const poster = await canvasToUrl(wrapped.canvas)
-      if (poster) updateMedia(mediaId, { poster })
+      if (poster && sameFile(item)) updateMedia(mediaId, { poster })
     }
     if (produced % 6 === 0) notifyMediaCache()
   }
@@ -413,8 +432,9 @@ async function buildThumbnails(
 
 const PEAKS_PER_SECOND = 100
 
-async function buildPeaks(mediaId: string, audio: InputAudioTrack, first: number, seconds: number): Promise<void> {
-  if (!mediaById(mediaId)) return
+async function buildPeaks(item: MediaItem, audio: InputAudioTrack, first: number, seconds: number): Promise<void> {
+  const mediaId = item.id
+  if (!sameFile(item)) return
   const channelCount = Math.min(2, Math.max(1, audio.numberOfChannels))
   const total = Math.ceil(seconds * PEAKS_PER_SECOND) + 2
   const peaks: Peaks = {
@@ -425,7 +445,7 @@ async function buildPeaks(mediaId: string, audio: InputAudioTrack, first: number
   const sink = new AudioBufferSink(audio)
   let lastNotify = performance.now()
   for await (const { buffer, timestamp } of sink.buffers()) {
-    if (!peakCache.has(mediaId)) return
+    if (peakCache.get(mediaId) !== peaks) return
     const rate = buffer.sampleRate
     const samplesPerBucket = rate / PEAKS_PER_SECOND
     const t0 = timestamp - first

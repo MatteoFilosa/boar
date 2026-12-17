@@ -51,6 +51,8 @@
 - **Selection edit tool** (toolbar or `Ctrl+D`): drag a dashed rectangle anywhere, over events too, to select many at once without moving them (`Shift` adds, `Ctrl` toggles).
 - Split, groups, markers (double-click one to name it), snapping, frame quantization, context menus and 200 undo levels.
 - **Autosave**: while there are unsaved changes Boar keeps a copy of the project on your PC. If it closes without saving (a crash, a power cut), it offers the changes back the next time it starts.
+- **Take a project to another PC**: *File › Export Project with Media* puts the project and all its media (or only the ones used on the timeline) in one ZIP file. On the other PC, open the ZIP in Boar or drop it on the window: it unpacks and every file is in place. ZIP files made by hand, a project file with its media in a folder, work too.
+- **Missing Media**: for files that were moved, renamed folders or a project that comes from someone else's PC. Boar looks near the project by itself; for the rest, point each old folder at the new one, search everything in one folder, or pick single files. *Replace File* (right-click in Project Media) swaps a file for another one and keeps the edit.
 - **Full screen preview** (`F`): review the edit without distractions, with a seek bar and markers on the fly (`M`).
 - **Command search** (`Ctrl+F`): type what you need ("export", "subtitles", "blur") to find and run any menu command, option, panel, effect or title.
 - When a long task is done (render, captions, downloads, Reverse...) the boar of the progress bar crosses the finish line and throws confetti. *Options › Celebrate Finished Tasks* turns it off.
@@ -162,7 +164,7 @@ AI assistants and agents that support MCP (desktop apps, coding agents, AI edito
 
 The assistant's own app is needed: tools on your PC do not work from a web page. If a new chat answers that it does not know Boar, it looked for tools before they had loaded: send the message again, or start from the *edit_in_boar* prompt. Agents started before Boar still see its tools, and when Boar is closed the first tool they use opens it (installed copies).
 
-The agent reads the timeline and the transcripts, looks at frames and makes the edits: it cuts and reorders the speech, adds captions (and saves them as subtitle files), effects and titles, draws volume envelopes, writes YouTube chapters, pans and zooms inside the picture with Pan/Crop keyframes, plays clips backwards, and puts pictures, videos and sound effects from your library on the timeline (over the speaker with a pop, or full screen). For a voiceover over long recordings it can skim files it has not imported yet (frames spread over the file, lengths), turn hours of screen recording into a few seconds of timelapse, freeze a frame to explain it, spotlight a detail or circle it with a box or an arrow, and keep a face cam in a corner over the B-roll. Each edit can be undone with `Ctrl+Z`, and the window shows everything it did. It can also render the result (video, GIF or sound only): Boar asks you where to save it. Video and audio stay on your PC.
+The agent reads the timeline and the transcripts, looks at frames and makes the edits: it cuts and reorders the speech, adds captions (and saves them as subtitle files), effects and titles, draws volume envelopes, writes YouTube chapters, pans and zooms inside the picture with Pan/Crop keyframes, plays clips backwards, and puts pictures, videos and sound effects from your library on the timeline (over the speaker with a pop, or full screen). For a voiceover over long recordings it can skim files it has not imported yet (frames spread over the file, lengths), turn hours of screen recording into a few seconds of timelapse, freeze a frame to explain it, spotlight a detail or circle it with a box or an arrow, and keep a face cam in a corner over the B-roll. Each edit can be undone with `Ctrl+Z`, and the window shows everything it did. It can also find media that moved, and render the result (video, GIF or sound only) or export the project with its media: Boar asks you where to save them. Video and audio stay on your PC.
 
 ## Themes
 
@@ -220,7 +222,7 @@ Ideas that make everyday editing of spoken videos, Shorts and captions quicker f
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | copy / cut / paste (images from the clipboard too); events copied in one window paste into another, with their files. Dragging events or Project Media over another Boar window copies them there |
 | `Ctrl+Shift+V` | paste the copied event's attributes (FX, Pan/Crop, mask, level, text style) onto the selected events |
 | `Ctrl+D` | switch between the normal edit tool and the selection tool |
-| `Ctrl+S` / `Ctrl+O` | save / open project (`.boar`; double-clicking a project file or dropping it on Boar opens it too; *File › Open Recent* lists the last ten) |
+| `Ctrl+S` / `Ctrl+O` | save / open project (`.boar`; double-clicking a project file or dropping it on Boar opens it too, and so does a ZIP file with a project inside, dropped or from *File › Open*; *File › Open Recent* lists the last ten) |
 | `Ctrl+Shift+N` | new window, to work on another project side by side (starting Boar again opens one too; a project double-clicked in the file manager opens in a new window unless the last one used is empty) |
 | `Ctrl+M` | Render As |
 | `Ctrl+F` | search commands, options and effects |

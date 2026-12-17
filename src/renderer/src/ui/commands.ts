@@ -35,6 +35,18 @@ export const commands = {
   openProject: (): void => void openProject(),
   saveProject: (): void => void saveProject(false),
   saveProjectAs: (): void => void saveProject(true),
+  exportPackage: (): void => {
+    if (!bridge) {
+      A.setStatus('Exporting a project with its media needs the desktop app')
+      return
+    }
+    getEngine().pause()
+    A.openDialog({ kind: 'package' })
+  },
+  missingMedia: (): void => {
+    getEngine().pause()
+    A.openDialog({ kind: 'missingMedia' })
+  },
   importMedia: (): void => openImportDialog(),
   properties: (): void => A.openDialog({ kind: 'projectProperties' }),
   // The status line says when it fails.

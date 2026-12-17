@@ -23,7 +23,8 @@ import { chooseDestination, withExtension } from '../engine/targets'
 import { autoThreshold, eventLevels, findSilences, mediaLevels } from '../engine/analysis'
 import { analyzeFaces, reframeKeys } from '../engine/reframe'
 import { type ZoomMode, faceAt, loudMoments, zoomKeys } from '../engine/autoZoom'
-import { isDirty, saveProject } from '../core/session'
+import { ipcMessage, isDirty, saveProject } from '../core/session'
+import { canReplace, eventsPastEnd, missingInRange, missingMedia, wantedMedia } from '../core/relink'
 import { findHighlights, shortDuration } from '../core/shorts'
 import { uid } from '../core/ids'
 import { DEFAULT_SHORT_OPTIONS, type ShortFraming, backToLongVideo, makeShort } from '../engine/makeShort'
@@ -41,6 +42,10 @@ import { youtubeChapters } from '../core/chapters'
 import { formatSubtitles } from '../core/srt'
 import { exportCaptions, importCaptionText, isSubtitleFile, trackCues } from '../engine/captionFiles'
 import { importFiles, importPaths, kindOfName } from '../media/importer'
+import { exportPackage } from '../media/package'
+import { relinkFound, relinkMedia } from '../media/relink'
+import { formatBytes } from '../../../shared/bytes'
+import { baseName } from '../../../shared/paths'
 import { coverFrame, placedFrame } from '../core/layouts'
 import type { PanCropKey, PanCropState } from '../core/pancrop'
 import { THEME_COLORS, addUserTheme, allThemes, parseTheme } from '../ui/themes'
@@ -456,7 +461,8 @@ const TOOLS: Tool[] = [
           size: m.width ? `${m.width}x${m.height}` : undefined,
           audio: m.hasAudio,
           transcript: !!transcripts[m.id],
-          status: m.status === 'ready' ? undefined : m.convertProgress !== undefined ? `converting ${Math.round(m.convertProgress * 100)}%` : m.status === 'error' ? `error: ${m.error}` : m.status,
+          status: m.status === 'ready' ? undefined : m.convertProgress !== undefined ? `converting ${Math.round(m.convertProgress * 100)}%` : m.missing ? 'missing (relink_media)' : m.status === 'error' ? `error: ${m.error}` : m.status,
+          missing_path: m.missing ? m.path || undefined : undefined,
           camcorder_file: m.convertedFrom
         }))
       }
@@ -2295,13 +2301,73 @@ const TOOLS: Tool[] = [
         A.setStatus(`Rendered ${destination.label} in ${seconds} s`)
         if (result.movedToProcessor) A.setOption('renderEncoder', 'cpu')
         const level = result.loudness ? `; loudness ${result.loudness.before.toFixed(1)} → ${result.loudness.after.toFixed(1)} LUFS` : ''
-        return `Rendered ${destination.label} in ${seconds} s (${sec(end - start)} s of the timeline${level})${result.note ? `. ${result.note}` : ''}`
+        const missing = missingInRange(state.media, state.project, start, end)
+        const without = missing.length ? `. Rendered without these missing files (relink_media): ${missing.map((m) => m.name).join(', ')}` : ''
+        return `Rendered ${destination.label} in ${seconds} s (${sec(end - start)} s of the timeline${level})${result.note ? `. ${result.note}` : ''}${without}`
       } catch (err) {
         await destination.discard().catch(() => undefined)
         throw err
       } finally {
         useEditor.setState({ exporting: false })
       }
+    }
+  },
+  {
+    name: 'relink_media',
+    title: 'Find missing media or replace a file',
+    description:
+      'Points media at files in another place; the edit stays as it is. With folder: looks for the missing media there and in its subfolders (by name, size and folder). ' +
+      'With media_id and path: uses that file, for a missing one or as a replacement (video for video, image for image). get_project shows which media are missing and their old path.',
+    inputSchema: object({
+      folder: S.str('Absolute path of a folder to look for missing media in'),
+      media_ids: { type: 'array', items: { type: 'string' }, description: 'With folder: only these media (default: every missing one)' },
+      media_id: S.str('With path: the media to point at another file'),
+      path: S.str('Absolute path of its file')
+    }),
+    run: async (a) => {
+      if (!bridge) throw new ToolError('Finding media needs the desktop app')
+      if (a.path !== undefined || a.media_id !== undefined) {
+        const media = mediaById(str(a, 'media_id'))
+        const path = str(a, 'path')
+        if (!media) throw new ToolError(`No media "${str(a, 'media_id')}": get_project lists them`)
+        if (media.status === 'analyzing') throw new ToolError(`${media.name} is still being read: try again in a moment`)
+        const [size] = await bridge.mediaSizes([path])
+        if (size === null) throw new ToolError(`No such file: ${path}`)
+        if (!canReplace(media.kind, kindOfName(baseName(path)))) throw new ToolError(`${baseName(path)} cannot take the place of ${media.name} (${media.kind})`)
+        const ready = await relinkMedia(media.id, { path, size })
+        if (!ready) throw new ToolError(`${baseName(path)} could not be read: ${mediaById(media.id)?.error ?? 'removed'}`)
+        const past = eventsPastEnd(get().project, ready)
+        return `${media.name} now plays ${path} (${sec(ready.duration)} s)${past ? `. ${past} event(s) reach past its end` : ''}. Save the project to keep it.`
+      }
+      const folder = str(a, 'folder')
+      const ids = Array.isArray(a.media_ids) ? new Set(a.media_ids) : null
+      const wanted = missingMedia(get().media, get().project).filter((m) => !ids || ids.has(m.id))
+      if (wanted.length === 0) return 'No media are missing.'
+      const result = await bridge.searchMediaFolder(folder, wanted.map(wantedMedia)).catch((err: unknown) => {
+        throw new ToolError(ipcMessage(err))
+      })
+      await relinkFound(result.found)
+      return {
+        found: wanted.filter((m) => result.found[m.id]).map((m) => ({ media_id: m.id, path: result.found[m.id].path, other_size: result.found[m.id].otherSize, error: mediaById(m.id)?.error || undefined })),
+        several_with_that_name: wanted.filter((m) => result.ambiguous[m.id]).map((m) => ({ media_id: m.id, name: m.name, paths: result.ambiguous[m.id] })),
+        still_missing: wanted.filter((m) => !result.found[m.id] && !result.ambiguous[m.id]).map((m) => ({ media_id: m.id, name: m.name, was: m.path || undefined })),
+        note: 'Save the project to keep the new places.'
+      }
+    }
+  },
+  {
+    name: 'package_project',
+    title: 'Export the project with its media',
+    description:
+      'Writes one ZIP file with the project and copies of its media, to open on another PC (File › Open reads the ZIP). Boar shows its save dialog and the user picks where it goes: tell them to look at Boar.',
+    inputSchema: object({ only_used: S.bool('Only media used on the timeline (default false: all of Project Media)') }),
+    readOnly: true,
+    run: async (a) => {
+      if (!bridge) throw new ToolError('Exporting a project with its media needs the desktop app')
+      const done = await exportPackage(bool(a, 'only_used', false))
+      if (!done) throw new ToolError('The user closed the save dialog, or stopped the export')
+      const without = done.leftOut.length ? `. Left out, because their files are missing: ${done.leftOut.join(', ')}` : ''
+      return `Exported ${done.path}: the project and ${done.files} media file(s), ${formatBytes(done.bytes)}${without}`
     }
   },
   {

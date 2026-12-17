@@ -17,5 +17,5 @@
       "@/*": ["./src/renderer/src/*"]
     }
   },
-  "include": ["test/**/*", "src/renderer/src/**/*"]
+  "include": ["test/**/*", "src/renderer/src/**/*", "src/shared/**/*"]
 }

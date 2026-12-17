@@ -3636,3 +3636,101 @@ body.dragging-track * {
   font-variant-numeric: tabular-nums;
   color: var(--text-strong);
 }
+
+/* Missing Media, Export Project with Media */
+
+.missing-window {
+  top: 88px;
+  left: calc(50% - 340px);
+  width: min(680px, calc(100vw - 32px));
+}
+
+.missing-window .modal-body > p {
+  margin-top: 0;
+}
+
+.mm-list {
+  max-height: min(420px, calc(100vh - 340px));
+  min-height: 80px;
+  margin-top: 12px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--input);
+}
+
+.mm-folder,
+.mm-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+}
+
+.mm-folder {
+  position: sticky;
+  top: 0;
+  background: var(--panel-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.mm-folder span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-folder svg,
+.mm-row > svg {
+  flex: none;
+}
+
+.mm-folder .btn,
+.mm-row .btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.mm-row > svg {
+  color: var(--warn);
+}
+
+.mm-row.found > svg {
+  color: var(--ok);
+}
+
+.mm-file {
+  flex: 1;
+  min-width: 0;
+}
+
+.mm-name,
+.mm-state {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mm-state {
+  font-size: 11px;
+}
+
+.mm-remove {
+  margin-right: auto;
+}
+
+.mm-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  color: var(--warn);
+}
+
+.mm-summary {
+  margin: 10px 0 0;
+}

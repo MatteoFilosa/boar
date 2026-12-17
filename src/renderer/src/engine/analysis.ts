@@ -18,11 +18,13 @@ const cache = new Map<string, Promise<Float32Array>>()
 
 /** RMS level (dBFS, channels mixed) every 10 ms over the whole file. */
 export function mediaLevels(media: MediaItem): Promise<Float32Array> {
-  let pending = cache.get(media.id)
+  // By file too: a media item can be pointed at another one (Replace File).
+  const key = `${media.id}|${media.url}`
+  let pending = cache.get(key)
   if (!pending) {
     pending = decodeLevels(media)
-    pending.catch(() => cache.delete(media.id))
-    cache.set(media.id, pending)
+    pending.catch(() => cache.delete(key))
+    cache.set(key, pending)
   }
   return pending
 }

@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { AlertTriangle, AudioLines, FolderInput, Image as ImageIcon, LoaderCircle, Trash2, Zap } from 'lucide-react'
+import { AlertTriangle, AudioLines, FileSearch, FolderInput, FolderSearch, Image as ImageIcon, LoaderCircle, Trash2, Zap } from 'lucide-react'
 import * as A from '../core/actions'
 import { useEditor } from '../core/store'
 import { formatDuration, rateLabel, nearestStandardRate } from '../core/time'
 import type { MediaItem } from '../core/types'
 import { importFiles, openImportDialog } from '../media/importer'
 import { startMediaDrag } from './mediaDrag'
-import { openContextMenu } from './ContextMenu'
+import { type MenuEntry, openContextMenu } from './ContextMenu'
+import { chooseFileFor } from '../media/relink'
+import { getEngine } from '../engine/preview'
 import { cancelProxy, createProxy, deleteProxy } from '../media/proxy'
 import { bridge } from '../platform'
 import { shortcutLabel } from './shortcuts'
@@ -24,19 +26,32 @@ function describe(m: MediaItem): string {
   return parts.join(' · ')
 }
 
-/** Right-click on a video: make, stop or delete its proxy. */
-function proxyMenu(e: React.MouseEvent, m: MediaItem): void {
+function chooseFile(m: MediaItem): void {
+  getEngine().pause()
+  void chooseFileFor(m.id).catch((err: unknown) => A.setStatus(err instanceof Error ? err.message : String(err)))
+}
+
+/** Right-click: find or replace the file; for a video, make, stop or delete its proxy. */
+function mediaMenu(e: React.MouseEvent, m: MediaItem): void {
   e.preventDefault()
-  if (m.kind !== 'video' || m.status !== 'ready' || !bridge || !m.path) return
+  if (!bridge || m.status === 'analyzing') return
   const building = m.proxyProgress !== undefined
   openContextMenu(e.clientX, e.clientY, [
+    { label: m.missing ? 'Choose File...' : 'Replace File...', icon: FileSearch, run: () => chooseFile(m) },
+    ...(m.missing ? [{ label: 'Missing Media...', icon: FolderSearch, command: 'missingMedia' as const }] : []),
+    ...(m.kind === 'video' && m.status === 'ready' && m.path ? ['separator' as const, ...proxyItems(m, building)] : [])
+  ])
+}
+
+function proxyItems(m: MediaItem, building: boolean): MenuEntry[] {
+  return [
     building
       ? { label: 'Stop Making the Proxy', run: () => cancelProxy(m.id) }
       : m.proxyUrl
         ? { label: 'Delete Proxy', run: () => void deleteProxy(m.id) }
         : { label: 'Create Proxy (smooth scrubbing)', icon: Zap, run: () => createProxy(m.id) },
     { label: 'Proxies for Videos Slow to Seek', command: 'toggleProxies', checked: useEditor.getState().options.proxies }
-  ])
+  ]
 }
 
 function MediaTile({ media, selected, onSelect }: { media: MediaItem; selected: boolean; onSelect: () => void }): React.JSX.Element {
@@ -44,14 +59,14 @@ function MediaTile({ media, selected, onSelect }: { media: MediaItem; selected: 
   return (
     <div
       className={`media-tile${selected ? ' selected' : ''}${media.status === 'error' ? ' error' : ''}`}
-      title={`${media.name}\n${describe(media)}${media.convertedFrom ? `\n${media.convertedFrom}\nEdited through a copy Boar made of this camcorder file: ${media.path}` : media.path ? `\n${media.path}` : ''}\nDrag to the timeline or double-click to add at the cursor.`}
+      title={`${media.name}\n${describe(media)}${media.convertedFrom ? `\n${media.convertedFrom}\nEdited through a copy Boar made of this camcorder file: ${media.path}` : media.path ? `\n${media.path}` : ''}\n${media.missing && bridge ? 'Double-click to choose where it is now.' : 'Drag to the timeline or double-click to add at the cursor.'}`}
       onPointerDown={(e) => {
         if (e.button !== 0) return
         onSelect()
         if (media.status === 'ready') startMediaDrag(media.id, e.clientX, e.clientY)
       }}
-      onDoubleClick={() => A.addMediaToTimeline(media.id, useEditor.getState().cursor)}
-      onContextMenu={(e) => proxyMenu(e, media)}
+      onDoubleClick={() => (media.missing && bridge ? chooseFile(media) : A.addMediaToTimeline(media.id, useEditor.getState().cursor))}
+      onContextMenu={(e) => mediaMenu(e, media)}
     >
       <div className="media-thumb">
         {media.poster ? (
@@ -89,6 +104,7 @@ export function ProjectMedia(): React.JSX.Element {
   const media = useEditor((s) => s.media)
   const [selected, setSelected] = useState<string | null>(null)
   const [dropping, setDropping] = useState(false)
+  const missing = media.filter((m) => m.missing).length
 
   return (
     <div
@@ -120,6 +136,11 @@ export function ProjectMedia(): React.JSX.Element {
         >
           <Trash2 size={15} />
         </button>
+        {missing > 0 && bridge && (
+          <button className="btn small mm-chip" title="Files that are not where the project remembers them" onClick={() => A.openDialog({ kind: 'missingMedia' })}>
+            <AlertTriangle size={12} /> {missing} missing
+          </button>
+        )}
         <span className="panel-toolbar-info">
           {media.length} item{media.length === 1 ? '' : 's'}
         </span>

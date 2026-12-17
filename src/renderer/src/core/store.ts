@@ -161,6 +161,12 @@ export type Dialog =
   | { kind: 'exportCaptions'; trackId?: string }
   /** Record Voice-over (floating window). */
   | { kind: 'record' }
+  /** Media that are not where the project remembers them (floating window). */
+  | { kind: 'missingMedia' }
+  /** Export Project with Media. */
+  | { kind: 'package' }
+  /** Progress while a zip file with a project is unpacked. */
+  | { kind: 'unpack'; archive: string; error?: string }
   | { kind: 'autoZoom' }
   | { kind: 'agents' }
   | { kind: 'saveSfx'; eventId: string }
@@ -248,8 +254,12 @@ const initialProject = emptyProject()
 const noTranscripts: Record<string, MediaTranscript> = {}
 const noShorts: ShortCandidate[] = []
 
-/** What a project file keeps of Project Media: which files, in which order. */
-export const mediaKey = (media: MediaItem[]): string => media.map((m) => m.id).join('|')
+/**
+ * What a project file keeps of Project Media: which files, where, in which
+ * order. A converted camcorder file counts as the original, whose copy is made
+ * (again) by itself.
+ */
+export const mediaKey = (media: MediaItem[]): string => media.map((m) => `${m.id}>${m.convertedFrom || m.path}`).join('|')
 
 /** Anything a save would write differs from the last save: timeline, transcripts, Shorts, Project Media. */
 export function hasUnsavedChanges(s: EditorState): boolean {
