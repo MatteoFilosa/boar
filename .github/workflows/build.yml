@@ -150,6 +150,8 @@ jobs:
   rpm:
     name: rpm (Fedora)
     needs: whisper
+    # Also when the engine of another system failed: this one only needs Linux's.
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
