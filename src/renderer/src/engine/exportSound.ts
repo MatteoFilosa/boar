@@ -16,8 +16,9 @@ import { mediaById } from '../core/store'
 import type { Flicks } from '../core/time'
 import { mixedTracks, projectEnd } from '../core/timeline'
 import type { Project } from '../core/types'
-import { ExportCancelled, type ExportProgress, type ExportQuality, type MixSettings, encoderDelay, mixAudio, sliceAudio } from './export'
-import { type LoudnessResult, normalizeLoudness } from './loudness'
+import { ExportCancelled, type ExportProgress, type ExportQuality, encoderDelay } from './export'
+import type { LoudnessResult } from './loudness'
+import { type MixSettings, Mixer, SoundReader, renderSound } from './mix'
 
 // Sound only renders: the mix (or chosen tracks) without the picture, to the
 // usual audio files. MP3 and FLAC encoders are wasm builds loaded on first use;
@@ -146,42 +147,48 @@ export async function exportSound(
   await loadEncoder(format)
 
   onProgress({ phase: 'audio', progress: 0 })
-  const mix = await mixAudio(project, settings, span, (f) => onProgress({ phase: 'audio', progress: f * 0.5 }), isCancelled)
-  const loudness = settings.loudness != null ? normalizeLoudness(mix, settings.loudness) : null
+  // With a loudness target the sound is measured first: half of the work.
+  const measured = settings.loudness == null ? 0 : 0.5
+  const { sound, loudness } = await renderSound(() => new Mixer(project, settings, span, isCancelled), settings.loudness, (f) =>
+    onProgress({ phase: 'audio', progress: f * measured })
+  )
+  const { sampleRate, length } = sound
 
   const output = new Output({ format: outputFormat(format), target })
   const codec =
     format === 'mp3' ? 'mp3' : format === 'flac' ? 'flac' : format === 'm4a' ? 'aac' : format === 'ogg' ? 'opus' : quality === 'veryHigh' ? 'pcm-s24' : 'pcm-s16'
   const bitrate = BITRATES[format]?.[quality]
   // AAC in MP4 starts before 0 by the encoder's delay, like in video renders (edit list).
-  const delay = codec === 'aac' ? await encoderDelay('aac', mix.sampleRate) : 0
+  const delay = codec === 'aac' ? await encoderDelay('aac', sampleRate) : 0
   const sixteenBitFlac = format === 'flac' && quality !== 'veryHigh'
   const samples = sixteenBitFlac ? new AudioSampleSource({ codec, bitrate }) : null
-  const buffers = samples ? null : new AudioBufferSource({ codec, bitrate }, { startTimestamp: -delay / mix.sampleRate })
+  const buffers = samples ? null : new AudioBufferSource({ codec, bitrate }, { startTimestamp: -delay / sampleRate })
   output.addAudioTrack((samples ?? buffers)!)
 
   let finished = false
   try {
     await output.start()
-    const chunk = mix.sampleRate // one second at a time
-    for (let at = 0; at < mix.length; at += chunk) {
+    const reader = new SoundReader(sound)
+    let at = 0
+    // One second at a time.
+    for (let piece = await reader.read(sampleRate); piece; piece = await reader.read(sampleRate)) {
       if (isCancelled()) throw new ExportCancelled()
-      const piece = sliceAudio(mix, at, at + chunk)
-      if (!piece) break
       if (samples) {
-        const sample = s16Sample(piece, at / mix.sampleRate)
+        const sample = s16Sample(piece, at / sampleRate)
         await samples.add(sample)
         sample.close()
       } else {
         await buffers!.add(piece)
       }
-      onProgress({ phase: 'audio', progress: 0.5 + (0.5 * (at + piece.length)) / mix.length })
+      at += piece.length
+      onProgress({ phase: 'audio', progress: measured + ((1 - measured) * at) / length })
     }
     onProgress({ phase: 'finalizing', progress: 1 })
     ;(samples ?? buffers)!.close()
     await output.finalize()
     finished = true
   } finally {
+    await sound.dispose()
     if (!finished) await output.cancel().catch(() => undefined)
   }
   return { loudness }

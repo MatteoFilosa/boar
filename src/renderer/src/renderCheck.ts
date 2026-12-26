@@ -32,6 +32,7 @@ import { encodeWav } from './media/wav'
 import { type ExportResult, exportProject } from './engine/export'
 import { SOUND_FORMATS, exportSound, soundSupport } from './engine/exportSound'
 import { exportGif } from './engine/exportGif'
+import { Mixer } from './engine/mix'
 
 export interface RenderCheckResult {
   ok: boolean
@@ -230,6 +231,43 @@ async function checkSoundFormats(project: Project, failures: string[]): Promise<
   return checked
 }
 
+/**
+ * The mix is made block by block: cut into short blocks it must be the same
+ * sound as in one go, at another speed, sample rate and with effects too (a
+ * block that starts anew clicks). Largest difference in dBFS.
+ */
+async function checkBlocks(project: Project, failures: string[]): Promise<void> {
+  const settings = { masterDb: 0, autoCrossfade: true }
+  const range = { start: 0, end: s(4) }
+  const sound = async (p: Project, blockSeconds: number): Promise<Float32Array> => {
+    const mixer = new Mixer(p, settings, range, () => false, blockSeconds)
+    const out = new Float32Array(mixer.length)
+    let at = 0
+    for (let block = await mixer.next(); block; block = await mixer.next()) {
+      out.set(block.getChannelData(0), at)
+      at += block.length
+    }
+    await mixer.dispose()
+    if (at !== mixer.length) failures.push(`mix in ${blockSeconds} s blocks: ${at} frames instead of ${mixer.length}`)
+    return out
+  }
+  const effects = ['echo', 'chorus', 'pitchShift'].map((type) => createFx(type)).filter((f) => f !== null)
+  const tone = project.events.find((e) => e.id === 'a1') as TimelineEvent
+  const cases: [string, Partial<TimelineEvent>, number][] = [
+    ['plain', {}, 48000],
+    ['at 1.5x speed', { rate: 1.5 }, 48000],
+    ['at 44.1 kHz', {}, 44100],
+    ['with effects', { fx: effects }, 48000]
+  ]
+  for (const [name, patch, sampleRate] of cases) {
+    const p = { ...project, settings: { ...project.settings, sampleRate }, events: [{ ...tone, start: s(0.1), length: s(2.5), fadeOut: s(1), ...patch }] }
+    const [whole, blocks] = [await sound(p, 10), await sound(p, 0.5)]
+    let difference = 0
+    for (let n = 0; n < whole.length; n++) difference = Math.max(difference, Math.abs(whole[n] - blocks[n]))
+    if (db(difference) > -55) failures.push(`mix in blocks, ${name}: ${db(difference).toFixed(1)} dBFS away from the mix in one go`)
+  }
+}
+
 /** A GIF of the project: length from the frame delays, and colors of the clip at 0.75 s. */
 async function checkGif(project: Project, failures: string[]): Promise<boolean> {
   if (typeof ImageDecoder === 'undefined') return false
@@ -421,6 +459,7 @@ export async function runRenderCheck(codec?: 'avc' | 'vp9', audioCodec?: 'aac' |
       input.dispose()
     }
     formats.push(...(await checkSoundFormats(project, failures)))
+    await checkBlocks(project, failures)
     if (await checkGif(project, failures)) formats.push('gif')
   } catch (err) {
     failures.push(err instanceof Error ? err.message : String(err))

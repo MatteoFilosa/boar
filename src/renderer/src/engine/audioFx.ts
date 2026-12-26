@@ -63,8 +63,9 @@ registerProcessor('boar-gate', NoiseGateProcessor)
 
 class PitchShiftProcessor extends AudioWorkletProcessor {
   static get parameterDescriptors() { return [{ name: 'ratio', defaultValue: 1, minValue: 0.25, maxValue: 4 }] }
-  constructor() {
+  constructor(options) {
     super()
+    this.skip = options.processorOptions.since
     this.window = Math.round(sampleRate * 0.05)
     this.length = this.window * 2 + 4
     this.buffers = []
@@ -83,6 +84,9 @@ class PitchShiftProcessor extends AudioWorkletProcessor {
     if (!input || input.length === 0) return true
     while (this.buffers.length < input.length) this.buffers.push(new Float32Array(this.length))
     const W = this.window
+    // A render that starts in the middle: the phase the frames before it would have left.
+    this.phase += ((1 - p.ratio[0]) / W) * this.skip
+    this.skip = 0
     for (let i = 0; i < input[0].length; i++) {
       const ratio = p.ratio.length > 1 ? p.ratio[i] : p.ratio[0]
       this.phase += (1 - ratio) / W
@@ -273,9 +277,9 @@ function gateUnit(ctx: BaseAudioContext, set: Setter): Unit {
   }
 }
 
-function pitchUnit(ctx: BaseAudioContext, set: Setter): Unit {
+function pitchUnit(ctx: BaseAudioContext, set: Setter, since: number): Unit {
   if (!ready.has(ctx)) return passthrough(ctx)
-  const node = new AudioWorkletNode(ctx, 'boar-pitch')
+  const node = new AudioWorkletNode(ctx, 'boar-pitch', { processorOptions: { since: Math.round(since * ctx.sampleRate) } })
   const ratio = node.parameters.get('ratio') as AudioParam
   return {
     input: node,
@@ -409,7 +413,7 @@ function echoUnit(ctx: BaseAudioContext, set: Setter): Unit {
   }
 }
 
-function chorusUnit(ctx: BaseAudioContext, set: Setter): Unit {
+function chorusUnit(ctx: BaseAudioContext, set: Setter, since: number): Unit {
   const m = mixer(ctx)
   const delay = ctx.createDelay(0.1)
   const feedback = ctx.createGain()
@@ -430,6 +434,11 @@ function chorusUnit(ctx: BaseAudioContext, set: Setter): Unit {
       set(delay.delayTime, base)
       set(depth.gain, fxParam(fx, 'depth') * base * 0.9)
       set(lfo.frequency, fxParam(fx, 'rate'))
+      if (since > 0) {
+        // A sine that already ran for `since` seconds.
+        const phase = 2 * Math.PI * ((since * fxParam(fx, 'rate')) % 1)
+        lfo.setPeriodicWave(ctx.createPeriodicWave([0, Math.sin(phase)], [0, Math.cos(phase)], { disableNormalization: true }))
+      }
       set(feedback.gain, fxParam(fx, 'feedback'))
       const mix = fxParam(fx, 'mix')
       set(m.dry.gain, 1 - mix * 0.5)
@@ -531,7 +540,7 @@ function lofiUnit(ctx: BaseAudioContext, set: Setter): Unit {
   }
 }
 
-function makeUnit(ctx: BaseAudioContext, fx: EventFx, set: Setter): Unit {
+function makeUnit(ctx: BaseAudioContext, fx: EventFx, set: Setter, since: number): Unit {
   switch (fx.type) {
     case 'gain':
       return gainUnit(ctx, set)
@@ -550,9 +559,9 @@ function makeUnit(ctx: BaseAudioContext, fx: EventFx, set: Setter): Unit {
     case 'echo':
       return echoUnit(ctx, set)
     case 'chorus':
-      return chorusUnit(ctx, set)
+      return chorusUnit(ctx, set, since)
     case 'pitchShift':
-      return pitchUnit(ctx, set)
+      return pitchUnit(ctx, set, since)
     case 'distortion':
       return distortionUnit(ctx, set)
     case 'lofiVoice':
@@ -584,7 +593,56 @@ export function audioFxKey(ctx: BaseAudioContext, fx: readonly EventFx[] | undef
   return `${ready.has(ctx) ? '' : '~'}${parts.join('|')}`
 }
 
-export function buildAudioFxChain(ctx: BaseAudioContext, fx: readonly EventFx[]): AudioFxChain | null {
+/**
+ * Seconds of sound the effects must hear before a point to sound there as if
+ * they had run from the start: what is left of older sound is under -100 dB.
+ */
+export function audioFxRunUp(fx: readonly EventFx[]): number {
+  let seconds = 0
+  for (const f of activeFx(fx, 'audio')) {
+    const ms = (name: string): number => fxParam(f, name) / 1000
+    /** Repeats of a delay with feedback until they are that quiet. */
+    const repeats = (feedback: number): number => (feedback > 0 ? Math.ceil(Math.log(1e-5) / Math.log(Math.min(0.95, feedback))) + 1 : 1)
+    switch (f.type) {
+      case 'filter':
+        seconds += 0.1 + (4 * fxParam(f, 'q')) / fxParam(f, 'frequency')
+        break
+      case 'noiseGate':
+        seconds += 0.5 + 12 * ms('release')
+        break
+      case 'compressor':
+        seconds += 1 + 12 * ms('release')
+        break
+      case 'noiseReduction':
+        seconds += 10
+        break
+      case 'reverb':
+        seconds += fxParam(f, 'decay') + ms('preDelay')
+        break
+      case 'echo':
+        seconds += ms('time') * repeats(fxParam(f, 'feedback'))
+        break
+      case 'chorus':
+        seconds += 2 * ms('delay') * repeats(fxParam(f, 'feedback'))
+        break
+      default:
+        // Equalizers, distortion, pitch shift: short filters and delay lines.
+        seconds += 0.3
+    }
+  }
+  return seconds
+}
+
+/** Whether the effects run in worklets (`prepareAudioFx` loads them). */
+export const audioFxNeedWorklets = (fx: readonly EventFx[]): boolean =>
+  activeFx(fx, 'audio').some((f) => f.type === 'noiseGate' || f.type === 'pitchShift' || f.type === 'noiseReduction')
+
+/** Whether the effects put out stereo even for mono sound. */
+export const audioFxStereo = (fx: readonly EventFx[]): boolean =>
+  activeFx(fx, 'audio').some((f) => f.type === 'reverb' || f.type === 'compressor')
+
+/** `since`: seconds the effects have already run when the context starts (a render's later blocks). */
+export function buildAudioFxChain(ctx: BaseAudioContext, fx: readonly EventFx[], since = 0): AudioFxChain | null {
   const active = activeFx(fx, 'audio')
   if (active.length === 0) return null
   // Live changes glide (no zipper noise); the first values are set directly.
@@ -595,7 +653,7 @@ export function buildAudioFxChain(ctx: BaseAudioContext, fx: readonly EventFx[])
     if (initial || !live) param.value = value
     else param.setTargetAtTime(value, ctx.currentTime, 0.015)
   }
-  const units = active.map((f) => ({ id: f.id, unit: makeUnit(ctx, f, set) }))
+  const units = active.map((f) => ({ id: f.id, unit: makeUnit(ctx, f, set, since) }))
   for (let i = 0; i < units.length - 1; i++) units[i].unit.output.connect(units[i + 1].unit.input)
   const update = (list: readonly EventFx[]): void => {
     for (const f of list) units.find((u) => u.id === f.id)?.unit.update(f)

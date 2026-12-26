@@ -3,6 +3,7 @@ import type { MediaItem, Project, TimelineEvent, Track, TrackKind } from '@/core
 import type { MediaTranscript } from '@/core/transcript'
 import { DEFAULT_FADE_CURVE } from '@/core/fades'
 import { type EditorOptions, useEditor } from '@/core/store'
+import { LoudnessMeter, type LoudnessResult } from '@/engine/loudness'
 
 /** Seconds to flicks. */
 export const s = secondsToFlicks
@@ -120,4 +121,11 @@ export function spans(trackId: string): [number, number][] {
     .project.events.filter((e) => e.trackId === trackId)
     .sort((a, b) => a.start - b.start)
     .map((e) => [sec(e.start), sec(e.start + e.length)])
+}
+
+/** Loudness of a whole sound, and what bringing it to `target` LUFS would do. */
+export function loudnessOf(channels: Float32Array[], rate = 48000, target = -14): LoudnessResult {
+  const meter = new LoudnessMeter(rate, channels[0].length)
+  meter.add(channels)
+  return meter.gains(target).result
 }

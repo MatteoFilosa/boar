@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { integratedLoudness, truePeak } from '@/engine/loudness'
+import { loudnessOf } from './helpers'
 import {
   DEFAULT_PANCROP,
   type PanCropKey,
@@ -35,20 +35,20 @@ const sine = (freq: number, amplitude: number, seconds: number, rate = 48000, ph
 
 describe('loudness (BS.1770)', () => {
   test('a full-scale 997 Hz sine in one channel reads -3.01 LUFS', () => {
-    expect(integratedLoudness([sine(997, 1, 4)], 48000)).toBeCloseTo(-3.01, 1)
+    expect(loudnessOf([sine(997, 1, 4)]).before).toBeCloseTo(-3.01, 1)
   })
 
   test('the same sine in both channels reads 0 LUFS, at 44.1 kHz too', () => {
     const tone = sine(997, 1, 4, 44100)
-    expect(integratedLoudness([tone, tone], 44100)).toBeCloseTo(0, 1)
+    expect(loudnessOf([tone, tone], 44100).before).toBeCloseTo(0, 1)
   })
 
   test('-20 dB is 20 LU quieter', () => {
-    expect(integratedLoudness([sine(997, 0.1, 4)], 48000)).toBeCloseTo(-23.01, 1)
+    expect(loudnessOf([sine(997, 0.1, 4)]).before).toBeCloseTo(-23.01, 1)
   })
 
   test('silence has no loudness', () => {
-    expect(integratedLoudness([new Float32Array(48000 * 2)], 48000)).toBe(-Infinity)
+    expect(loudnessOf([new Float32Array(48000 * 2)]).before).toBe(-Infinity)
   })
 
   test('silent stretches are gated out', () => {
@@ -56,7 +56,7 @@ describe('loudness (BS.1770)', () => {
     const gappy = new Float32Array(half.length * 2)
     gappy.set(half)
     // Averaged with the silence it would read -6 LUFS; only the blocks across the edge pull it down a little.
-    const lufs = integratedLoudness([gappy], 48000)
+    const lufs = loudnessOf([gappy]).before
     expect(lufs).toBeGreaterThan(-3.3)
     expect(lufs).toBeLessThan(-2.9)
   })
@@ -65,7 +65,8 @@ describe('loudness (BS.1770)', () => {
     // A quarter of the sample rate at 45°: every sample is at ±0.707, the wave reaches 1.
     const wave = sine(12000, 1, 0.1, 48000, Math.PI / 4)
     expect(Math.max(...wave.map(Math.abs))).toBeCloseTo(Math.SQRT1_2, 3)
-    expect(truePeak([wave])).toBeGreaterThan(0.95)
+    const { peak, gainDb } = loudnessOf([wave])
+    expect(peak - gainDb).toBeGreaterThan(-0.45)
   })
 })
 
