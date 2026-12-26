@@ -126,7 +126,8 @@ export function encoderDelay(codec: ExportAudioCodec, sampleRate: number): Promi
   const key = `${codec}/${sampleRate}`
   let delay = encoderDelays.get(key)
   if (!delay) {
-    delay = measureEncoderDelay(codec, sampleRate).catch(() => 0)
+    // An encoder that never answers counts as one without delay: the render then notices and goes on another way.
+    delay = atMost(measureEncoderDelay(codec, sampleRate), 5000).then((samples) => samples ?? 0)
     encoderDelays.set(key, delay)
   }
   return delay
