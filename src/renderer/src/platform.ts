@@ -179,7 +179,7 @@ export interface BoarBridge {
   checkUpdate(): Promise<UpdateInfo | null>
   downloadUpdate(): Promise<void>
   cancelUpdate(): Promise<void>
-  /** now: install and restart; otherwise when Boar closes. A dmg or deb is opened instead. */
+  /** now: install and restart; otherwise when Boar closes. A dmg, deb or rpm is opened instead. */
   installUpdate(now: boolean): Promise<void>
   openUpdatePage(): Promise<void>
   onUpdateProgress(callback: (progress: number) => void): () => void

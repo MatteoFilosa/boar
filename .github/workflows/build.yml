@@ -3,6 +3,7 @@ name: Build
 # Every push: typecheck and smoke test on Windows, macOS and Linux.
 # Published releases (and manual runs): installers for the three systems,
 # checked by starting the packaged app; releases get them as assets.
+# The rpm is built on every push, and tried on a clean Fedora.
 # The speech engine (whisper.cpp) is built once per version and system and
 # cached; every build gets it from the whisper job.
 
@@ -145,3 +146,50 @@ jobs:
           shopt -s nullglob
           files=(dist/*.exe dist/*.dmg dist/*.AppImage dist/*.deb)
           gh release upload "${{ github.event.release.tag_name }}" "${files[@]}" --clobber
+
+  rpm:
+    name: rpm (Fedora)
+    needs: whisper
+    # Also when the engine of another system failed: this one only needs Linux's.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: whisper-Linux
+          path: resources/whisper
+
+      # Artifacts lose the executable bit.
+      - run: chmod +x resources/whisper/whisper-cli
+
+      - run: sudo apt-get update && sudo apt-get install -y rpm
+
+      - name: Build
+        run: |
+          npx electron-vite build
+          npx electron-builder --linux rpm --publish never
+
+      - name: Install, start and remove it on Fedora
+        run: docker run --rm -v "$PWD:/boar:ro" fedora:latest bash /boar/scripts/test-rpm.sh
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Boar-rpm
+          path: dist/*.rpm
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" dist/*.rpm --clobber
