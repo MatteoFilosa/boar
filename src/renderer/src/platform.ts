@@ -25,6 +25,8 @@ export interface BoarBridge {
   setZoomFactor(factor: number): void
   /** Shows a save dialog; only paths returned here can be written. */
   pickExportPath(suggestedName: string): Promise<string | null>
+  /** Whether writing to a chosen path is slow (NTFS through ntfs-3g on Linux). */
+  slowDisk(path: string): Promise<boolean>
   openFile(path: string): Promise<number>
   writeFile(id: number, position: number, data: Uint8Array): Promise<void>
   closeFile(id: number): Promise<void>
