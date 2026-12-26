@@ -1,14 +1,14 @@
 import { app, ipcMain, net, shell, type WebContents } from 'electron'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createWriteStream, readFileSync } from 'node:fs'
 import { chmod, copyFile, mkdir, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 
 // Updates from the GitHub releases of the repository. The installer for this
 // system is downloaded, checked against the SHA-256 that GitHub publishes for
-// it, and run when Boar closes (Windows) or put in place of the AppImage. A dmg
-// or deb is opened for the user to install.
+// it, and run when Boar closes (Windows) or put in place of the AppImage. A dmg,
+// deb or rpm is opened for the user to install.
 
 const REPO = 'MatteoFilosa/boar'
 
@@ -53,11 +53,20 @@ function isNewer(a: string, b: string): boolean {
 
 const appImage = (): string | undefined => process.env.APPIMAGE
 
+/** The kind of package Boar was installed from, which electron-builder writes next to the app. */
+function isRpm(): boolean {
+  try {
+    return readFileSync(join(process.resourcesPath, 'package-type'), 'utf8').trim() === 'rpm'
+  } catch {
+    return false
+  }
+}
+
 function pickAsset(assets: Asset[]): Asset | null {
   const find = (pattern: RegExp): Asset | null => assets.find((a) => pattern.test(a.name)) ?? null
   if (process.platform === 'win32') return find(/^Boar-Setup-.*\.exe$/)
   if (process.platform === 'darwin') return find(process.arch === 'arm64' ? /-arm64\.dmg$/ : /-x64\.dmg$/)
-  if (process.platform === 'linux') return appImage() ? find(/\.AppImage$/) : find(/\.deb$/)
+  if (process.platform === 'linux') return find(appImage() ? /\.AppImage$/ : isRpm() ? /\.rpm$/ : /\.deb$/)
   return null
 }
 

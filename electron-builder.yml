@@ -1,5 +1,7 @@
 # Installers in dist/ (npm run dist, on each system): NSIS setup on Windows,
-# dmg on macOS, AppImage and deb on Linux. CI builds all of them for releases.
+# dmg on macOS, AppImage and deb on Linux. The rpm needs rpmbuild, so it is only
+# built when asked for: electron-builder --linux rpm. CI builds all of them for
+# releases.
 # Everything the app needs is bundled by electron-vite into out/, so no
 # node_modules are packaged. The MCP bridge stays outside the asar archive so
 # agents can run it (with this app's own executable, ELECTRON_RUN_AS_NODE=1).
@@ -22,7 +24,7 @@ extraResources:
   - from: resources/whisper
     to: whisper
 npmRebuild: false
-# Double-clicking a .boar project opens it in Boar (Windows, macOS, deb; the
+# Double-clicking a .boar project opens it in Boar (Windows, macOS, deb, rpm; the
 # AppImage registers it only through an AppImage integration tool).
 fileAssociations:
   - ext: boar
@@ -76,3 +78,25 @@ appImage:
   artifactName: Boar-${version}-x86_64.AppImage
 deb:
   artifactName: Boar-${version}-amd64.deb
+rpm:
+  artifactName: Boar-${version}-x86_64.rpm
+  # The defaults of electron-builder, and the two libraries they leave out.
+  depends:
+    - gtk3
+    - libnotify
+    - nss
+    - libXScrnSaver
+    - (libXtst or libXtst6)
+    - xdg-utils
+    - at-spi2-core
+    - (libuuid or libuuid1)
+    - libasound.so.2()(64bit)
+    - libgbm.so.1()(64bit)
+  fpm:
+    # Without links in /usr/lib/.build-id: two apps with the same Electron would
+    # own the same ones, and dnf would refuse to install the second.
+    - --rpm-rpmbuild-define
+    - _build_id_links none
+    # Removing Boar removes its folder too.
+    - --directories
+    - /opt/Boar

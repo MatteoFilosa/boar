@@ -113,11 +113,12 @@
 ### Linux (experimental)
 
 - **Debian, Ubuntu and derivatives**: download `Boar-x.y.z-amd64.deb` and install it with `sudo apt install ./Boar-x.y.z-amd64.deb`.
+- **Fedora and derivatives**: download `Boar-x.y.z-x86_64.rpm` and install it with `sudo dnf install ./Boar-x.y.z-x86_64.rpm`.
 - **Any distribution**: download `Boar-x.y.z-x86_64.AppImage`, make it executable (`chmod +x`) and run it. On Ubuntu 24.04 and later a system restriction can stop AppImages of this kind from starting: use the .deb there.
 
 ### Updates
 
-Boar looks for a new release when it starts and offers to install it: on Windows and with the AppImage it updates itself and starts again; on macOS and with the .deb it downloads the new file for you to install. *Help › Check for Updates* checks at any time, *Options › Check for Updates at Startup* turns the startup check off.
+Boar looks for a new release when it starts and offers to install it: on Windows and with the AppImage it updates itself and starts again; on macOS and with the .deb or .rpm it downloads the new file for you to install. *Help › Check for Updates* checks at any time, *Options › Check for Updates at Startup* turns the startup check off.
 
 ### Problems and ideas
 
@@ -251,6 +252,7 @@ On a Mac, use ⌘ instead of Ctrl and ⌥ instead of Alt. `F1` (or the keyboard 
 | `npm run smoke` | build and hidden run: errors, hardware encoders, media protocol, and a render check (a generated project rendered and compared with what it must look and sound like) |
 | `npm run icons` | regenerates the icons from `resources/icon.svg` |
 | `npm run dist` | installer for your system in `dist/` (GitHub Actions builds all three for each release) |
+| `npx electron-builder --linux rpm` | rpm in `dist/`, after `npm run build` (needs `rpmbuild`; `scripts/test-rpm.sh` tries it on a clean Fedora) |
 
 Stack: Electron, React, TypeScript, zustand and immer, [Mediabunny](https://github.com/Vanilagy/mediabunny) for decoding, encoding and MP4 with WebCodecs.
 

@@ -113,11 +113,12 @@
 ### Linux (sperimentale)
 
 - **Debian, Ubuntu e derivate**: scarica `Boar-x.y.z-amd64.deb` e installalo con `sudo apt install ./Boar-x.y.z-amd64.deb`.
+- **Fedora e derivate**: scarica `Boar-x.y.z-x86_64.rpm` e installalo con `sudo dnf install ./Boar-x.y.z-x86_64.rpm`.
 - **Qualsiasi distribuzione**: scarica `Boar-x.y.z-x86_64.AppImage`, rendilo eseguibile (`chmod +x`) e avvialo. Su Ubuntu 24.04 e successivi una restrizione di sistema può impedire l'avvio di AppImage di questo tipo: lì usa il .deb.
 
 ### Aggiornamenti
 
-All'avvio Boar controlla se c'è una nuova versione e propone di installarla: su Windows e con l'AppImage si aggiorna da solo e riparte; su macOS e con il .deb scarica il nuovo file da installare. *Help › Check for Updates* controlla quando vuoi, *Options › Check for Updates at Startup* disattiva il controllo all'avvio.
+All'avvio Boar controlla se c'è una nuova versione e propone di installarla: su Windows e con l'AppImage si aggiorna da solo e riparte; su macOS e con il .deb o il .rpm scarica il nuovo file da installare. *Help › Check for Updates* controlla quando vuoi, *Options › Check for Updates at Startup* disattiva il controllo all'avvio.
 
 ### Problemi e idee
 
@@ -251,6 +252,7 @@ Su Mac usa ⌘ al posto di Ctrl e ⌥ al posto di Alt. `F1` (o il pulsante con l
 | `npm run smoke` | build e avvio nascosto: errori, encoder hardware, protocollo media e un controllo del render (un progetto generato, renderizzato e confrontato con come deve apparire e suonare) |
 | `npm run icons` | rigenera le icone da `resources/icon.svg` |
 | `npm run dist` | installer per il tuo sistema in `dist/` (GitHub Actions crea i tre installer a ogni release) |
+| `npx electron-builder --linux rpm` | rpm in `dist/`, dopo `npm run build` (serve `rpmbuild`; `scripts/test-rpm.sh` lo prova su un Fedora pulito) |
 
 Stack: Electron, React, TypeScript, zustand e immer, [Mediabunny](https://github.com/Vanilagy/mediabunny) per decodifica, codifica e MP4 con WebCodecs.
 
