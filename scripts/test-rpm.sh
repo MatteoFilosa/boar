@@ -38,7 +38,9 @@ quiet_dnf install xorg-x11-server-Xvfb
 useradd tester
 cd /home/tester
 as_tester() { runuser -u tester -- env HOME=/home/tester "$@"; }
-as_tester xvfb-run -a boar --no-sandbox --smoke
+# xvfb-run does not check that the display is up: the default 3 seconds can be
+# too few for the first start on a CI machine.
+as_tester xvfb-run -a --wait=10 boar --no-sandbox --smoke
 # The MCP bridge runs with the app's own executable in Node mode.
 reply=$(echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' |
   as_tester env BOAR_MCP_CONFIG=missing.json ELECTRON_RUN_AS_NODE=1 boar "$app/resources/boar-mcp.mjs")
