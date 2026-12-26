@@ -11,6 +11,7 @@ import {
   BufferTarget,
   CanvasSink,
   CanvasSource,
+  EncodedPacketSink,
   Input,
   type InputAudioTrack,
   Mp4OutputFormat,
@@ -28,8 +29,10 @@ import { uid } from './core/ids'
 import { DEFAULT_FADE_CURVE } from './core/fades'
 import { dropMediaCache } from './media/cache'
 import { track as analyze } from './media/importer'
+import { inputSource } from './media/source'
 import { encodeWav } from './media/wav'
-import { type ExportResult, exportProject } from './engine/export'
+import { type ExportResult, audioSupport, exportProject } from './engine/export'
+import { exportCopy, inspectCopy } from './engine/exportCopy'
 import { SOUND_FORMATS, exportSound, soundSupport } from './engine/exportSound'
 import { exportGif } from './engine/exportGif'
 import { Mixer } from './engine/mix'
@@ -46,7 +49,7 @@ export interface RenderCheckResult {
   /** Audio codec of the render and the encoder delay the export took out, in samples. */
   audioCodec: string
   encoderDelay: number
-  /** Other renders checked: sound only formats and GIF. */
+  /** Other renders checked: sound only formats, GIF and the join without re-encoding. */
   formats: string[]
   ms: number
 }
@@ -310,6 +313,110 @@ async function checkGif(project: Project, failures: string[]): Promise<boolean> 
 }
 const mix = (a: RGB, b: RGB, t: number): RGB => a.map((v, i) => Math.round(v + (b[i] - v) * t)) as RGB
 
+/** The data of the video packets from the keyframe at `from` seconds on, in decode order. */
+async function videoData(input: Input, from = 0): Promise<Uint8Array[]> {
+  const video = await input.getPrimaryVideoTrack()
+  if (!video) throw new Error('no video in the file')
+  const sink = new EncodedPacketSink(video)
+  const first = from > 0 ? await sink.getKeyPacket(from, { verifyKeyPackets: true }) : await sink.getFirstPacket()
+  if (!first) throw new Error(`no packet at ${from} s`)
+  const data: Uint8Array[] = []
+  for await (const packet of sink.packets(first)) data.push(packet.data)
+  return data
+}
+
+/**
+ * The join without re-encoding: the clip, then the same clip again from its
+ * keyframe at 1.5 s. The video packets must be the ones of the source, the
+ * sound of another file is mixed and encoded.
+ */
+async function checkCopy(codec: 'avc' | 'vp9', clip: MediaItem, tone: MediaItem, failures: string[]): Promise<boolean> {
+  const fail = (what: string): void => void failures.push(`copy: ${what}`)
+  try {
+    const project: Project = {
+      ...emptyProject(),
+      settings: { width: W, height: H, frameRate: RATE, sampleRate: 48000 },
+      tracks: [trackOf('T1', 'video'), trackOf('A1', 'audio')],
+      events: [
+        event('j1', 'T1', clip.id, 'video', 0, 3),
+        // makeClip asks for a keyframe every half second, so there is one here.
+        event('j2', 'T1', clip.id, 'video', 3, 1.5, { offset: s(1.5) }),
+        event('j3', 'A1', tone.id, 'audio', 0, 3, { fadeOut: s(0.1) })
+      ],
+      markers: []
+    }
+    const range = { start: 0, end: s(4.5) }
+    const report = await inspectCopy(project, range, { masterDb: 0 })
+    if (report.problems.length > 0) fail(`the ${codec} clips cannot be joined: ${report.problems.join('. ')}`)
+    if (report.soundProblem === null) fail('the sound of another file is reported as one that can be copied')
+
+    const render = async (sound: 'none' | 'aac' | 'opus'): Promise<Input> => {
+      const target = new BufferTarget()
+      const settings = { sound, masterDb: 0, autoCrossfade: true, loudness: null }
+      await exportCopy(project, target, settings, () => undefined, () => false, range)
+      if (!target.buffer) throw new Error('no file')
+      return new Input({ formats: ALL_FORMATS, source: new BufferSource(target.buffer) })
+    }
+
+    const picture = await render('none')
+    try {
+      const source = new Input({ formats: ALL_FORMATS, source: inputSource(clip) })
+      let want: Uint8Array[]
+      try {
+        want = [...(await videoData(source)), ...(await videoData(source, 1.5))]
+      } finally {
+        source.dispose()
+      }
+      const got = await videoData(picture)
+      if (got.length !== 135) fail(`${got.length} video packets instead of 135`)
+      const changed = want.findIndex((data, i) => got[i]?.length !== data.length || !data.every((v, n) => got[i][n] === v))
+      if (changed >= 0) fail(`video packet ${changed} is not the one of the source`)
+      const duration = await picture.computeDuration()
+      if (Math.abs(duration - 4.5) > 0.1) fail(`length ${duration.toFixed(2)} s instead of 4.5 s`)
+
+      const video = await picture.getPrimaryVideoTrack()
+      if (!video) throw new Error('no video in the file')
+      const sink = new CanvasSink(video)
+      const cases: [number, RGB, RGB][] = [
+        [0.75, RED, BLUE],
+        [2.5, GREEN, BLACK],
+        [3.5, GREEN, BLACK]
+      ]
+      for (const [t, left, right] of cases) {
+        const frame = await sink.getCanvas(t)
+        if (!frame) throw new Error(`no frame at ${t} s`)
+        const ctx = frame.canvas.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D
+        for (const [fx, color] of [[0.1, left], [0.9, right]] as const) {
+          const d = ctx.getImageData(Math.round((W - 1) * fx), H >> 1, 1, 1).data
+          const got: RGB = [d[0], d[1], d[2]]
+          if (!near(got, color)) fail(`at ${t} s (${fx}, 0.5): got rgb(${got.join(', ')}), want rgb(${color.join(', ')})`)
+        }
+      }
+    } finally {
+      picture.dispose()
+    }
+
+    const mixed = await render((await audioSupport()).aac ? 'aac' : 'opus')
+    try {
+      const count = (await videoData(mixed)).length
+      if (count !== 135) fail(`${count} video packets with sound instead of 135`)
+      const audio = await mixed.getPrimaryAudioTrack()
+      if (!audio) throw new Error('no sound in the file')
+      const rms = await levels(audio, 5)
+      const tonePart = db(rms(0.5, 2))
+      if (Math.abs(tonePart - db(TONE_RMS)) > LEVEL_TOLERANCE_DB) fail(`tone at 0.5-2 s: ${tonePart.toFixed(1)} dBFS, want ${db(TONE_RMS).toFixed(1)}`)
+      const end = db(rms(3.3, 4.3))
+      if (end > -45) fail(`end at 3.3-4.3 s: ${end.toFixed(1)} dBFS, want silence`)
+    } finally {
+      mixed.dispose()
+    }
+    return true
+  } catch (err) {
+    fail(err instanceof Error ? err.message : String(err))
+    return false
+  }
+}
+
 /** `codec` and `audioCodec` force the paths of other systems (VP9 and Opus where H.264 or AAC cannot be encoded). */
 export async function runRenderCheck(codec?: 'avc' | 'vp9', audioCodec?: 'aac' | 'opus'): Promise<RenderCheckResult> {
   const started = performance.now()
@@ -460,6 +567,7 @@ export async function runRenderCheck(codec?: 'avc' | 'vp9', audioCodec?: 'aac' |
     }
     formats.push(...(await checkSoundFormats(project, failures)))
     await checkBlocks(project, failures)
+    if (await checkCopy(codec, clip, tone, failures)) formats.push('copy')
     if (await checkGif(project, failures)) formats.push('gif')
   } catch (err) {
     failures.push(err instanceof Error ? err.message : String(err))

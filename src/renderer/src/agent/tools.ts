@@ -15,7 +15,8 @@ import { smartOutline, trackOutline } from '../engine/smartMask'
 import { AUDIO_FX, VIDEO_FX, cloneFx, fxDef, hexToColor } from '../core/fx'
 import { TRANSITIONS } from '../core/transitions'
 import type { Corner } from '../core/layouts'
-import { encoderSupport, renderStill } from '../engine/export'
+import { audioSupport, encoderSupport, renderStill } from '../engine/export'
+import { inspectCopy } from '../engine/exportCopy'
 import { usableChoice } from '../engine/encoders'
 import { type RenderKind, renderFileType, renderProject } from '../engine/render'
 import { type SoundFormat, soundSupport } from '../engine/exportSound'
@@ -431,7 +432,7 @@ const agentState = (k: PanCropState): { x: number; y: number; zoom: number; rota
 
 // Tools
 
-const RENDER_FORMATS = ['mp4', 'gif', 'mp3', 'wav', 'flac', 'm4a', 'ogg'] as const
+const RENDER_FORMATS = ['mp4', 'mp4_copy', 'gif', 'mp3', 'wav', 'flac', 'm4a', 'ogg'] as const
 
 const TOOLS: Tool[] = [
   {
@@ -2229,10 +2230,10 @@ const TOOLS: Tool[] = [
     name: 'render',
     title: 'Render to a file',
     description:
-      'Renders the timeline (or a range of it) to a file: MP4 video, animated GIF (no sound), or sound only (MP3, WAV, FLAC, M4A, OGG), also of one audio track alone. Boar shows its save dialog and the user picks where the file goes: tell them to look at Boar. MP4 uses the Render As choices (codec, encoder, audio); loudness follows Render As too (-14 LUFS by default).',
+      'Renders the timeline (or a range of it) to a file: MP4 video, animated GIF (no sound), or sound only (MP3, WAV, FLAC, M4A, OGG), also of one audio track alone. Boar shows its save dialog and the user picks where the file goes: tell them to look at Boar. MP4 uses the Render As choices (codec, encoder, audio); loudness follows Render As too (-14 LUFS by default). mp4_copy joins the clips without re-encoding (fast, no quality lost): only whole clips in a row or cut on keyframes, same format and size, no effects, titles, fades or speed changes; the error says what stands in the way. "quality" does not apply to it.',
     inputSchema: object(
       {
-        format: S.str('mp4 = video; gif = animated picture without sound; mp3, wav, flac, m4a, ogg = sound only', RENDER_FORMATS),
+        format: S.str('mp4 = video; mp4_copy = the clips joined without re-encoding; gif = animated picture without sound; mp3, wav, flac, m4a, ogg = sound only', RENDER_FORMATS),
         name: S.str('Suggested file name (the extension follows the format)'),
         start: S.num('Seconds (default 0)'),
         end: S.num('Seconds (default: the end of the timeline)'),
@@ -2248,7 +2249,7 @@ const TOOLS: Tool[] = [
       const state = get()
       if (state.exporting) throw new ToolError('A render is already running')
       const format = oneOf(a, 'format', RENDER_FORMATS, 'mp4')
-      const kind: RenderKind = format === 'mp4' ? 'video' : format === 'gif' ? 'gif' : 'sound'
+      const kind: RenderKind = format === 'mp4' ? 'video' : format === 'mp4_copy' ? 'copy' : format === 'gif' ? 'gif' : 'sound'
       const start = secondsToFlicks(num(a, 'start', { min: 0, def: 0 }))
       const end = a.end === undefined ? projectEnd(state.project) : secondsToFlicks(num(a, 'end', { min: 0 }))
       if (end <= start) throw new ToolError('Nothing to render: the range is empty')
@@ -2275,6 +2276,15 @@ const TOOLS: Tool[] = [
         const id = trackId(a)!
         if (state.project.tracks.find((t) => t.id === id)?.kind !== 'audio') throw new ToolError(`Track ${a.track} is not an audio track`)
         tracks = [id]
+      }
+      let encodedSound = ''
+      if (kind === 'copy') {
+        const report = await inspectCopy(state.project, { start, end }, { masterDb: options.masterDb })
+        if (report.problems.length) throw new ToolError(`Cannot join without re-encoding: ${report.problems.join('; ')}`)
+        if (options.copyAudio === 'copy' && report.soundProblem) {
+          options.copyAudio = (await audioSupport()).aac ? 'aac' : 'opus'
+          encodedSound = `. Sound encoded: ${report.soundProblem}`
+        }
       }
       const type = renderFileType(options)
       const destination = await chooseDestination(withExtension(str(a, 'name', 'Boar render'), type.extension), type)
@@ -2303,7 +2313,7 @@ const TOOLS: Tool[] = [
         const level = result.loudness ? `; loudness ${result.loudness.before.toFixed(1)} → ${result.loudness.after.toFixed(1)} LUFS` : ''
         const missing = missingInRange(state.media, state.project, start, end)
         const without = missing.length ? `. Rendered without these missing files (relink_media): ${missing.map((m) => m.name).join(', ')}` : ''
-        return `Rendered ${destination.label} in ${seconds} s (${sec(end - start)} s of the timeline${level})${result.note ? `. ${result.note}` : ''}${without}`
+        return `Rendered ${destination.label} in ${seconds} s (${sec(end - start)} s of the timeline${level})${result.note ? `. ${result.note}` : ''}${encodedSound}${without}`
       } catch (err) {
         await destination.discard().catch(() => undefined)
         throw err

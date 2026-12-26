@@ -4,16 +4,18 @@ import type { Project } from '../core/types'
 import { CODEC_LABELS, type ExportProgress, type ExportQuality, type ExportSettings, exportProject, videoEncoderSupport } from './export'
 import { describeSupport, encoderProblem, toldRate } from './encoders'
 import { ExportCancelled, RenderStalled, type StallRetry, stallFallback } from './stall'
+import { exportCopy } from './exportCopy'
 import { exportGif } from './exportGif'
 import { SOUND_FORMAT_INFO, type SoundFormat, exportSound } from './exportSound'
 import type { LoudnessResult } from './loudness'
 import { type ExportDestination, type FileType, MP4_FILE } from './targets'
 import { describeError, logLine } from '../log'
 
-// One render of Render As (or the MCP render tool): a video, an animated GIF
-// or sound only, with the choices remembered in the editor options. When a
-// decoder or encoder of the system stops answering (some graphics card
-// drivers do), the render starts again another way instead of hanging.
+// One render of Render As (or the MCP render tool): a video, the clips joined
+// without re-encoding, an animated GIF or sound only, with the choices
+// remembered in the editor options. When a decoder or encoder of the system
+// stops answering (some graphics card drivers do), the render starts again
+// another way instead of hanging.
 
 export type RenderKind = EditorOptions['renderKind']
 
@@ -125,6 +127,30 @@ export async function renderProject(
         const settings = { ...mix, format: options.renderSound, quality: job.quality, loudness: options.renderLoudness, tracks: job.tracks }
         const sound = await exportSound(project, destination.target, settings, onProgress, isCancelled, job.range)
         result = { loudness: sound.loudness, note: null, movedToProcessor: false }
+        break
+      }
+      case 'copy': {
+        logLine('info', `Render without re-encoding: sound ${options.copyAudio}, ${seconds} s`)
+        const settings = { sound: options.copyAudio, ...mix, loudness: options.copyAudio === 'copy' ? null : options.renderLoudness }
+        let note: string | null = null
+        const report = (p: ExportProgress): void => onProgress(note ? { ...p, note } : p)
+        let copy: Awaited<ReturnType<typeof exportCopy>>
+        try {
+          copy = await exportCopy(project, destination.target, settings, report, isCancelled, job.range)
+        } catch (err) {
+          if (!(err instanceof RenderStalled) || err.stage !== 'audioEncoder' || settings.sound !== 'aac') throw err
+          logLine('warn', `${err.message} (${err.detail})`)
+          // The same fallback as a video render; the sound encoder needs no video encoder check.
+          const asVideo: ExportSettings = { ...mix, codec: options.renderCodec, quality: job.quality, includeAudio: true, audioCodec: settings.sound }
+          const next = await stallFallback(err, asVideo, async () => false)
+          if (!next) throw err
+          note = next.note
+          logLine('info', `Rendering again: ${JSON.stringify(next.retry)}`)
+          report({ phase: 'audio', progress: 0 })
+          await destination.restart()
+          copy = await exportCopy(project, destination.target, { ...settings, sound: 'opus' }, report, isCancelled, job.range)
+        }
+        result = { loudness: copy.loudness, note, movedToProcessor: false }
         break
       }
       case 'video': {
