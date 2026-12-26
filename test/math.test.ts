@@ -11,6 +11,7 @@ import {
   normalizeAngle,
   panCropAt,
   placeBox,
+  quarterTurn,
   sourcePlacement,
   sourceToOutput,
   stretchBox,
@@ -187,6 +188,23 @@ describe('Pan/Crop', () => {
 
   test('angles normalize into (-180, 180]', () => {
     expect([normalizeAngle(270), normalizeAngle(-180), normalizeAngle(540), normalizeAngle(-90)]).toEqual([-90, 180, 180, -90])
+  })
+
+  test('thumbnails turn with the picture, to the nearest quarter turn clockwise on screen', () => {
+    const turned = (rotation: number, t = 0): PanCropKey => ({ ...key(t, 1, 'linear'), rotation })
+    expect(quarterTurn([], 0)).toBe(0)
+    // A frame turned -90 shows the picture a quarter turn clockwise (sideways footage set upright).
+    expect(quarterTurn([turned(-90)], 0)).toBe(90)
+    expect(quarterTurn([turned(90)], 0)).toBe(270)
+    expect(quarterTurn([turned(180)], 0)).toBe(180)
+    expect(quarterTurn([turned(-450)], 0)).toBe(90)
+    // A slight tilt keeps the thumbnails as they are.
+    expect(quarterTurn([turned(-12)], 0)).toBe(0)
+    // The framing at the event's in-point decides.
+    const spin = [turned(0, 0), turned(-180, 2)]
+    expect(quarterTurn(spin, s(0.2))).toBe(0)
+    expect(quarterTurn(spin, s(1))).toBe(90)
+    expect(quarterTurn(spin, s(3))).toBe(180)
   })
 })
 

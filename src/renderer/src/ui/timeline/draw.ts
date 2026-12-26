@@ -6,6 +6,7 @@ import type { MediaItem, TimelineEvent } from '../../core/types'
 import { type FadeCurve, fadeShape, formatRate } from '../../core/fades'
 import { formatLevel, levelLineFraction } from '../../core/volume'
 import { imageCache, peakCache, thumbAt, thumbCache } from '../../media/cache'
+import { quarterTurn } from '../../core/pancrop'
 import {
   MARKER_BAR_H,
   type TrackLayout,
@@ -662,14 +663,27 @@ function drawThumbnails(
     media.kind === 'image'
       ? media.width / media.height || 1
       : (strip?.aspect ?? (media.width / media.height || 16 / 9))
-  const tw = Math.max(8, h * aspect)
+  // Thumbnails turn with the picture (camcorder footage shot sideways and turned upright).
+  const turn = quarterTurn(e.panCrop, e.offset)
+  const sideways = turn === 90 || turn === 270
+  const tw = Math.max(8, h * (sideways ? 1 / aspect : aspect))
   const first = Math.max(0, Math.floor((x0 - x) / tw))
   const last = Math.ceil((x1 - x) / tw)
   const offset = flicksToSeconds(e.offset)
   for (let k = first; k < last; k++) {
     const sx = x + k * tw
     const source = image ?? (strip ? thumbAt(strip, offset + ((k * tw) / view.pxPerSecond) * e.rate) : null)
-    if (source) ctx.drawImage(source, sx, top, tw, h)
+    if (source && turn === 0) ctx.drawImage(source, sx, top, tw, h)
+    else if (source) {
+      // Drawn as it is before the turn: sideways, the cell's width is the picture's height.
+      const w = sideways ? h : tw
+      const ht = sideways ? tw : h
+      ctx.save()
+      ctx.translate(sx + tw / 2, top + h / 2)
+      ctx.rotate((turn * Math.PI) / 180)
+      ctx.drawImage(source, -w / 2, -ht / 2, w, ht)
+      ctx.restore()
+    }
     ctx.fillStyle = 'rgba(0,0,0,0.4)'
     ctx.fillRect(Math.round(sx + tw) - 1, top, 1, h)
   }

@@ -294,6 +294,17 @@ export function turnState(state: PanCropState, degrees: number, srcW: number, sr
   return placeSource(at.x, at.y, zoom, rotation, srcW, srcH, outW, outH, state.stretch)
 }
 
+/**
+ * How the framing at a source time turns the picture on screen, to the nearest
+ * quarter turn: 0, 90, 180 or 270 degrees clockwise. Timeline thumbnails turn
+ * by it, so footage shot sideways and turned upright does not look sideways there.
+ */
+export function quarterTurn(keys: readonly PanCropKey[] | undefined, sourceTime: Flicks): 0 | 90 | 180 | 270 {
+  // A Pan/Crop rotation turns the frame, so the picture turns the other way.
+  const turns = Math.round(-panCropAt(keys, sourceTime).rotation / 90)
+  return ((((turns % 4) + 4) % 4) * 90) as 0 | 90 | 180 | 270
+}
+
 /** Degrees in (-180, 180]. */
 export function normalizeAngle(degrees: number): number {
   const d = (((degrees % 360) + 540) % 360) - 180
