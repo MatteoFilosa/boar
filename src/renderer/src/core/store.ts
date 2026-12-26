@@ -46,8 +46,10 @@ export interface EditorOptions {
   renderCodec: 'avc' | 'hevc' | 'av1' | 'vp9'
   renderEncoder: 'auto' | 'gpu' | 'cpu'
   renderAudio: 'aac' | 'opus' | 'none'
-  /** What Render As makes: a video, an animated GIF or sound only. */
-  renderKind: 'video' | 'gif' | 'sound'
+  /** What Render As makes: a video, the clips joined without re-encoding ('copy'), an animated GIF or sound only. */
+  renderKind: 'video' | 'copy' | 'gif' | 'sound'
+  /** Render As without re-encoding: the sound's choice, kept for the next render. */
+  copyAudio: 'copy' | 'aac' | 'opus' | 'none'
   renderSound: 'mp3' | 'wav' | 'flac' | 'm4a' | 'ogg'
   /** Animated GIF width in pixels and frames per second. */
   gifWidth: number
@@ -98,6 +100,7 @@ const DEFAULT_OPTIONS: EditorOptions = {
   renderEncoder: 'auto',
   renderAudio: 'aac',
   renderKind: 'video',
+  copyAudio: 'copy',
   renderSound: 'mp3',
   gifWidth: 480,
   gifFps: 15,

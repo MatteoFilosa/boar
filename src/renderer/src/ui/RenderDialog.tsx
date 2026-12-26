@@ -17,6 +17,7 @@ import {
   audioSupport,
   encoderSupport
 } from '../engine/export'
+import { type CopyReport, inspectCopy } from '../engine/exportCopy'
 import { chooseDestination, withExtension } from '../engine/targets'
 import { LOUDNESS_TARGETS, type LoudnessResult, formatLufs } from '../engine/loudness'
 import { SOUND_FORMATS, SOUND_FORMAT_INFO, type SoundFormat, hasSound, soundQuality } from '../engine/exportSound'
@@ -41,6 +42,7 @@ const PHASES: Record<ExportProgress['phase'], string> = {
 
 const KIND_PHASES: Record<RenderKind, Partial<Record<ExportProgress['phase'], string>>> = {
   video: {},
+  copy: { video: 'Copying video' },
   gif: { video: 'Rendering frames' },
   sound: { audio: 'Mixing and encoding sound' }
 }
@@ -136,11 +138,41 @@ export function RenderDialog(): React.JSX.Element {
     }
   }, [width, height, rate])
 
+  const running = state.kind === 'running'
+
+  /** Without re-encoding: whether the clips of the range can be joined (null while checking). */
+  const [copyReport, setCopyReport] = useState<CopyReport | null>(null)
+  // What the check reads of the media: they also change at every step of a proxy, which must not start it again.
+  const mediaKey = JSON.stringify(media.map((m) => [m.id, m.status, m.path, m.size, m.width, m.height, m.hasAudio, m.name, m.url]))
+  useEffect(() => {
+    if (kind !== 'copy' || running) return
+    let alive = true
+    setCopyReport(null)
+    if (range.end <= 0) return
+    void inspectCopy(project, range, { masterDb: options.masterDb })
+      .catch((err: unknown): CopyReport => {
+        const message = err instanceof Error ? err.message : String(err)
+        return { problems: [message], hasSound: false, soundProblem: null, files: 0, codec: null }
+      })
+      .then((report) => {
+        if (alive) setCopyReport(report)
+      })
+    return () => {
+      alive = false
+    }
+  }, [kind, project, mediaKey, range.start, range.end, options.masterDb, running])
+  const soundProblem = copyReport?.soundProblem ?? null
+  /** A copy of the sound that is not possible here is encoded instead, without changing the saved choice. */
+  const copySound = options.copyAudio === 'copy' && soundProblem ? (!audioCodecs || audioCodecs.aac ? 'aac' : 'opus') : options.copyAudio
+  const cannotJoin = kind === 'copy' && !!copyReport && copyReport.problems.length > 0
+  /** The sound goes as it is (or not at all): there is no level to change. */
+  const keepsLevel = kind === 'copy' && (copySound === 'copy' || copySound === 'none')
+
   const chooseCodec = (c: ExportCodec): void => {
     A.setOption('renderCodec', c)
     if (support && ((encoder === 'gpu' && !support[c].gpu) || (encoder === 'cpu' && !support[c].cpu))) A.setOption('renderEncoder', 'auto')
   }
-  /** Format menu values: "video:avc", "gif", "sound:mp3". */
+  /** Format menu values: "video:avc", "copy", "gif", "sound:mp3". */
   const chooseFormat = (value: string): void => {
     const [k, sub] = value.split(':') as [RenderKind, string | undefined]
     A.setOption('renderKind', k)
@@ -149,11 +181,9 @@ export function RenderDialog(): React.JSX.Element {
     const extension = k === 'gif' ? 'gif' : k === 'sound' ? SOUND_FORMAT_INFO[sub as SoundFormat].extension : 'mp4'
     setName((n) => withExtension(n, extension))
   }
-  const formatValue = kind === 'video' ? `video:${codec}` : kind === 'sound' ? `sound:${sound}` : 'gif'
+  const formatValue = kind === 'video' ? `video:${codec}` : kind === 'sound' ? `sound:${sound}` : kind
   /** What actually encodes: the graphics card when chosen or (automatic) when it can. */
   const usesGpu = !!support && (encoder === 'gpu' || (encoder === 'auto' && support[codec].gpu))
-
-  const running = state.kind === 'running'
 
   const start = async (): Promise<void> => {
     const fileName = withExtension(name, fileType.extension)
@@ -163,7 +193,7 @@ export function RenderDialog(): React.JSX.Element {
     useEditor.setState({ playing: false, exporting: true })
     const started = performance.now()
     const render = kind
-    setState({ kind: 'running', progress: { phase: render === 'gif' ? 'video' : 'audio', progress: 0 }, started, withAudio: false, render, note: null })
+    setState({ kind: 'running', progress: { phase: render === 'gif' || render === 'copy' ? 'video' : 'audio', progress: 0 }, started, withAudio: false, render, note: null })
     const onProgress = (progress: ExportProgress): void =>
       setState((s) =>
         s.kind === 'running' ? { ...s, progress, withAudio: s.withAudio || progress.phase === 'audio', note: progress.note ?? s.note } : s
@@ -171,7 +201,8 @@ export function RenderDialog(): React.JSX.Element {
     const isCancelled = (): boolean => cancelled.current
     try {
       const job = { quality, range, tracks: chosenTracks, once: !gifLoop }
-      const result = await renderProject(project, destination, options, job, onProgress, isCancelled)
+      const chosen = render === 'copy' ? { ...options, copyAudio: copySound } : options
+      const result = await renderProject(project, destination, chosen, job, onProgress, isCancelled)
       await destination.finish()
       const seconds = (performance.now() - started) / 1000
       // The graphics card's encoder stalled: the next renders go straight to the processor (the Encoder menu shows it).
@@ -233,6 +264,7 @@ export function RenderDialog(): React.JSX.Element {
                       : ''}
                   </option>
                 ))}
+                <option value="copy">MP4 · No re-encoding (joins the clips as they are)</option>
               </optgroup>
               <optgroup label="Animated picture">
                 <option value="gif">GIF (no sound, loops)</option>
@@ -318,39 +350,43 @@ export function RenderDialog(): React.JSX.Element {
                 </select>
               </>
             )}
-            <label>Quality</label>
-            <select
-              className="select"
-              value={kind === 'sound' ? soundQuality(sound, quality) : quality}
-              disabled={running}
-              onChange={(e) => setQuality(e.target.value as ExportQuality)}
-            >
-              {kind === 'gif'
-                ? (['medium', 'high', 'veryHigh'] as const).map((q) => (
-                    <option key={q} value={q}>
-                      {GIF_QUALITIES[q].label}
-                    </option>
-                  ))
-                : kind === 'sound'
-                  ? (['medium', 'high', 'veryHigh'] as const)
-                      .filter((q) => SOUND_FORMAT_INFO[sound].qualities[q])
-                      .map((q) => (
+            {kind !== 'copy' && (
+              <>
+                <label>Quality</label>
+                <select
+                  className="select"
+                  value={kind === 'sound' ? soundQuality(sound, quality) : quality}
+                  disabled={running}
+                  onChange={(e) => setQuality(e.target.value as ExportQuality)}
+                >
+                  {kind === 'gif'
+                    ? (['medium', 'high', 'veryHigh'] as const).map((q) => (
                         <option key={q} value={q}>
-                          {SOUND_FORMAT_INFO[sound].qualities[q]}
+                          {GIF_QUALITIES[q].label}
                         </option>
                       ))
-                  : [
-                      <option key="medium" value="medium">
-                        Medium (smaller file)
-                      </option>,
-                      <option key="high" value="high">
-                        High
-                      </option>,
-                      <option key="veryHigh" value="veryHigh">
-                        Very high (larger file)
-                      </option>
-                    ]}
-            </select>
+                    : kind === 'sound'
+                      ? (['medium', 'high', 'veryHigh'] as const)
+                          .filter((q) => SOUND_FORMAT_INFO[sound].qualities[q])
+                          .map((q) => (
+                            <option key={q} value={q}>
+                              {SOUND_FORMAT_INFO[sound].qualities[q]}
+                            </option>
+                          ))
+                      : [
+                          <option key="medium" value="medium">
+                            Medium (smaller file)
+                          </option>,
+                          <option key="high" value="high">
+                            High
+                          </option>,
+                          <option key="veryHigh" value="veryHigh">
+                            Very high (larger file)
+                          </option>
+                        ]}
+                </select>
+              </>
+            )}
             {kind === 'video' && (
               <>
                 <label>Audio</label>
@@ -370,13 +406,35 @@ export function RenderDialog(): React.JSX.Element {
                 </select>
               </>
             )}
+            {kind === 'copy' && (
+              <>
+                <label>Audio</label>
+                <select
+                  className="select"
+                  value={copySound}
+                  disabled={running}
+                  onChange={(e) => A.setOption('copyAudio', e.target.value as 'copy' | 'aac' | 'opus' | 'none')}
+                >
+                  <option value="copy" disabled={!!soundProblem}>
+                    Copy (no re-encoding){soundProblem ? ' · not possible here' : ''}
+                  </option>
+                  <option value="aac" disabled={audioCodecs ? !audioCodecs.aac : false}>
+                    AAC (most compatible){audioCodecs && !audioCodecs.aac ? ' · not available here' : ''}
+                  </option>
+                  <option value="opus" disabled={audioCodecs ? !audioCodecs.opus : false}>
+                    Opus (better at small sizes; some players skip it in MP4)
+                  </option>
+                  <option value="none">No audio</option>
+                </select>
+              </>
+            )}
             {kind !== 'gif' && (
               <>
                 <label>Loudness</label>
                 <select
                   className="select"
-                  value={options.renderLoudness === null ? 'off' : String(options.renderLoudness)}
-                  disabled={running || (kind === 'video' && audio === 'none')}
+                  value={keepsLevel || options.renderLoudness === null ? 'off' : String(options.renderLoudness)}
+                  disabled={running || keepsLevel || (kind === 'video' && audio === 'none')}
                   title="Integrated loudness of the rendered audio, with true peaks limited to −1 dBTP"
                   onChange={(e) => A.setOption('renderLoudness', e.target.value === 'off' ? null : Number(e.target.value))}
                 >
@@ -417,6 +475,21 @@ export function RenderDialog(): React.JSX.Element {
                   {support && (usesGpu ? ' · encoded by the graphics card' : ' · encoded by the processor')}
                 </>
               )}
+              {kind === 'copy' &&
+                (cannotJoin ? (
+                  'These clips cannot be joined without re-encoding'
+                ) : copyReport ? (
+                  <>
+                    {width}x{height}, length {formatTimecode(end, frameRate)} · picture copied from {copyReport.files === 1 ? '1 file' : `${copyReport.files} files`}, no quality lost
+                    {(copySound === 'aac' || copySound === 'opus') && soundProblem && ` · sound encoded: ${soundProblem}`}
+                  </>
+                ) : end > 0 ? (
+                  'Checking the clips…'
+                ) : (
+                  <>
+                    {width}x{height}, length {formatTimecode(end, frameRate)}
+                  </>
+                ))}
               {kind === 'gif' && (
                 <>
                   {gif.width}x{gif.height}, {gif.fps} fps, no sound, length {formatTimecode(end, frameRate)}
@@ -441,6 +514,18 @@ export function RenderDialog(): React.JSX.Element {
               <button className="btn small" onClick={() => A.openDialog({ kind: 'missingMedia' })}>
                 Missing Media...
               </button>
+            </div>
+          )}
+
+          {cannotJoin && !running && (
+            <div className="render-result note">
+              <div>
+                {copyReport.problems.slice(0, 3).map((problem) => (
+                  <div key={problem}>{problem}</div>
+                ))}
+                {copyReport.problems.length > 3 && <div>and {copyReport.problems.length - 3} more</div>}
+                <div>Choose another MP4 format to render with encoding.</div>
+              </div>
             </div>
           )}
 
@@ -502,7 +587,8 @@ export function RenderDialog(): React.JSX.Element {
                   className="btn primary"
                   disabled={
                     end <= 0 ||
-                    !support ||
+                    (kind !== 'copy' && !support) ||
+                    (kind === 'copy' && (!copyReport || cannotJoin)) ||
                     (kind === 'video' && !available(codec)) ||
                     (kind === 'sound' && (!soundAvailable(sound) || !soundInRange))
                   }

@@ -15,6 +15,7 @@ import { extendToolPath } from './toolPath'
 import { registerUpdateIpc } from './updates'
 import { blockExternalRequests, disableBackgroundNetworking } from './privacy'
 import { registerProxyIpc } from './proxies'
+import { slowToWrite } from './slowDisk'
 import { abandonAutosaveSession, endAutosaveSession, registerAutosaveIpc } from './autosave'
 import { addRecentProject, clearRecentProjects, findRecentProject, keepRecentProjects, recentProjects } from './recent'
 import { log, registerLogIpc, setCrashNotice, startLog, watchWindow } from './log'
@@ -291,6 +292,7 @@ function registerIpc(): void {
     userChosenPaths.add(result.filePath)
     return result.filePath
   })
+  ipcMain.handle('export:slowDisk', (_event, path: string) => (userChosenPaths.has(path) ? slowToWrite(path) : false))
   ipcMain.handle('export:open', async (_event, path: string) => {
     if (!userChosenPaths.has(path)) throw new Error('Path was not chosen by the user')
     const handle = await open(path, 'w')

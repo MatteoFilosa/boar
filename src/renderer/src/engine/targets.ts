@@ -33,11 +33,16 @@ export interface FileType {
 
 export const MP4_FILE: FileType = { description: 'MP4 video', mimeType: 'video/mp4', extension: 'mp4' }
 
+// On a slow disk: blocks of 16 MB waiting in memory while the render goes on
+// (1 is the default of a WritableStream).
+const SLOW_DISK_QUEUE = 4
+
 /** Asks where to save the render. Returns null if the user cancels. */
 export async function chooseDestination(suggestedName: string, type: FileType = MP4_FILE): Promise<ExportDestination | null> {
   if (bridge) {
     const path = await bridge.pickExportPath(suggestedName)
     if (!path) return null
+    const slow = await bridge.slowDisk(path)
     // Opening the file again empties it: a restart writes it from the start.
     const open = async (): Promise<{ id: number; target: Target; close: () => Promise<void> }> => {
       const id = await bridge!.openFile(path)
@@ -47,11 +52,14 @@ export async function chooseDestination(suggestedName: string, type: FileType = 
         closed = true
         await bridge!.closeFile(id)
       }
-      const writable = new WritableStream<StreamTargetChunk>({
-        write: (chunk) => bridge!.writeFile(id, chunk.position, chunk.data),
-        close,
-        abort: close
-      })
+      const writable = new WritableStream<StreamTargetChunk>(
+        {
+          write: (chunk) => bridge!.writeFile(id, chunk.position, chunk.data),
+          close,
+          abort: close
+        },
+        { highWaterMark: slow ? SLOW_DISK_QUEUE : 1 }
+      )
       return { id, target: new StreamTarget(writable, { chunked: true }), close }
     }
     let file = await open()

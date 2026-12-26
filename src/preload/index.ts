@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld('boar', {
     if (Number.isFinite(factor) && factor >= 0.5 && factor <= 3) webFrame.setZoomFactor(factor)
   },
   pickExportPath: (suggestedName: string): Promise<string | null> => ipcRenderer.invoke('export:pick', suggestedName),
+  slowDisk: (path: string): Promise<boolean> => ipcRenderer.invoke('export:slowDisk', path),
   openFile: (path: string): Promise<number> => ipcRenderer.invoke('export:open', path),
   writeFile: (id: number, position: number, data: Uint8Array): Promise<void> =>
     ipcRenderer.invoke('export:write', id, position, data),
