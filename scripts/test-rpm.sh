@@ -10,7 +10,9 @@ quiet_dnf() { dnf -y -q --setopt=install_weak_deps=False "$@"; }
 
 quiet_dnf install "$(dirname "$0")"/../dist/Boar-*-x86_64.rpm
 rpm -q boar
-rpm -V boar
+# Not the modes: where user namespaces are off, as in docker, the install script
+# makes chrome-sandbox setuid.
+rpm -V --nomode boar
 
 # Before anything else is installed: what is missing here is missing from "depends".
 if ldd "$app/boar" "$app/resources/whisper/whisper-cli" | grep 'not found'; then
