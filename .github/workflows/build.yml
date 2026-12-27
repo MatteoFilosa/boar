@@ -179,7 +179,9 @@ jobs:
           npx electron-builder --linux rpm --publish never
 
       - name: Install, start and remove it on Fedora
-        run: docker run --rm -v "$PWD:/boar:ro" fedora:latest bash /boar/scripts/test-rpm.sh
+        # Chromium moves media through shared memory: with docker's 64 MB a read
+        # sometimes fails with "network error".
+        run: docker run --rm --shm-size=1g -v "$PWD:/boar:ro" fedora:latest bash /boar/scripts/test-rpm.sh
 
       - uses: actions/upload-artifact@v4
         with:

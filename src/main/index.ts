@@ -16,6 +16,7 @@ import { registerUpdateIpc } from './updates'
 import { blockExternalRequests, disableBackgroundNetworking } from './privacy'
 import { registerProxyIpc } from './proxies'
 import { slowToWrite } from './slowDisk'
+import { enableVideoDriver, installVideoDriver, videoDriver } from './videoDriver'
 import { abandonAutosaveSession, endAutosaveSession, registerAutosaveIpc } from './autosave'
 import { addRecentProject, clearRecentProjects, findRecentProject, keepRecentProjects, recentProjects } from './recent'
 import { log, registerLogIpc, setCrashNotice, startLog, watchWindow } from './log'
@@ -26,6 +27,7 @@ const smoke = process.argv.includes('--smoke')
 registerMediaScheme()
 extendToolPath()
 disableBackgroundNetworking()
+enableVideoDriver(app.commandLine)
 // Own taskbar identity on Windows (icon and grouping), instead of Electron's.
 if (process.platform === 'win32') app.setAppUserModelId('io.github.matteofilosa.boar')
 
@@ -36,6 +38,11 @@ const editorWindow = (): BrowserWindow | null => lastWindow ?? [...windows].at(-
 
 let quitting = false
 app.on('before-quit', () => (quitting = true))
+/** Restart asked by the page: once every window has closed. */
+let restarting = false
+app.on('will-quit', () => {
+  if (restarting) app.relaunch(process.env.APPIMAGE ? { execPath: process.env.APPIMAGE } : undefined)
+})
 
 // Projects opened from the file manager (double click, Open with, drag onto
 // the app icon): the path comes in the command line on Windows and Linux, or
@@ -222,6 +229,7 @@ function createWindow(project: string | null = null): void {
             (await win.webContents.executeJavaScript('window.__boarSave ? window.__boarSave() : false').catch(() => false))
           if (response === 2 || (response === 0 && !saved)) {
             quitting = false
+            restarting = false
             return
           }
         }
@@ -534,6 +542,12 @@ app.whenReady().then(() => {
   registerTranslateIpc()
   registerUpdateIpc()
   registerProxyIpc()
+  ipcMain.handle('driver:check', () => videoDriver())
+  ipcMain.handle('driver:install', () => installVideoDriver())
+  ipcMain.handle('app:restart', () => {
+    restarting = true
+    app.quit()
+  })
   registerAutosaveIpc(projectPaths, projectMedia, smoke)
   registerLogIpc()
   // AI agents (MCP): not in smoke runs, which may overlap a running editor.

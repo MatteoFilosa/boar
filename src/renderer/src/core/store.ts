@@ -5,7 +5,7 @@ import type { MediaTranscript } from './transcript'
 import type { ShortCandidate } from './shorts'
 import type { TransitionSide } from './transitions'
 import type { SafeGuide } from './safeZones'
-import type { UpdateInfo } from '../platform'
+import type { UpdateInfo, VideoDriver } from '../platform'
 
 export type PreviewQuality = 'draft' | 'preview' | 'good' | 'best'
 export type DockTab = 'media' | 'explorer' | 'transitions' | 'fx' | 'afx' | 'generators' | 'transcript' | 'shorts'
@@ -179,6 +179,8 @@ export type Dialog =
   /** Help › Problem Log; `notice` when it opens by itself after a crash. */
   | { kind: 'log'; notice?: string }
   | { kind: 'update'; info: UpdateInfo | null; error?: string }
+  /** H.265 without its picture on Linux with an NVIDIA card; `name`: the file. */
+  | { kind: 'videoDriver'; name: string; driver: VideoDriver }
 
 export interface EditorState {
   project: Project

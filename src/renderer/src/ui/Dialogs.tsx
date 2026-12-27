@@ -29,6 +29,7 @@ import { PackageDialog, UnpackDialog } from './PackageDialog'
 import { AutoZoomDialog } from './AutoZoomDialog'
 import { AgentDialog } from './AgentDialog'
 import { UpdateDialog } from './UpdateDialog'
+import { VideoDriverDialog } from './VideoDriverDialog'
 import { ThemesDialog } from './ThemesDialog'
 import { ShortcutsWindow } from './ShortcutsWindow'
 import { ReportDialog } from './ReportDialog'
@@ -374,5 +375,7 @@ export function Dialogs(): React.JSX.Element | null {
       return <LogDialog notice={dialog.notice} />
     case 'update':
       return <UpdateDialog info={dialog.info} error={dialog.error} />
+    case 'videoDriver':
+      return <VideoDriverDialog name={dialog.name} driver={dialog.driver} />
   }
 }

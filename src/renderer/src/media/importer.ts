@@ -17,6 +17,7 @@ import { bridge, mediaPathUrl } from '../platform'
 import { type AnimatedImage, animationCache, imageCache, notifyMediaCache, peakCache, thumbCache, type Peaks, type ThumbStrip } from './cache'
 import { isSlowToSeek, setUpProxy } from './proxy'
 import { takeTurns } from './turns'
+import { offerVideoDriver } from './videoDriver'
 import { isProgramStream } from './mpeg/programStream'
 
 const VIDEO_EXT = ['mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi', 'mts', 'm2ts', 'ts', 'wmv', 'mpg', 'mpeg', 'mod', 'vob', '3gp']
@@ -226,7 +227,10 @@ export function track(item: MediaItem): Promise<MediaItem | null> {
       const ready = mediaById(item.id)
       // A sound track the system cannot decode (DTS, MPEG audio layer II...) leaves the clip silent: say so.
       const silent = ready && ready.kind === 'video' && !ready.hasAudio && ready.audioCodec
+      // A picture it cannot decode leaves only the sound: say so too.
+      const blind = ready && ready.kind === 'audio' && ready.videoCodec
       if (soundLeftOut) setStatus(`Imported ${item.name} without sound: ${soundLeftOut}`)
+      else if (blind) setStatus(`Imported only the sound of ${item.name}: its picture (${ready.videoCodec}) cannot be decoded here`)
       else setStatus(silent ? `Imported ${item.name} without sound: its audio (${ready.audioCodec}) cannot be decoded here` : `Imported ${item.name}`)
       return ready && ready.status === 'ready' ? ready : null
     },
@@ -283,6 +287,7 @@ async function analyzeMedia(item: MediaItem): Promise<string | null> {
     if (!video && !audio) throw new Error('no audio or video tracks')
     const videoOk = video ? await video.canDecode() : false
     const audioOk = audio ? await audio.canDecode() : false
+    if (video && !videoOk) void offerVideoDriver(item.name, video.codec ?? '')
     if (!videoOk && !audioOk) {
       const codec = video?.codec ?? audio?.codec ?? 'unknown'
       throw new Error(`codec "${codec}" cannot be decoded here (proxy support comes later)`)
@@ -304,7 +309,7 @@ async function analyzeMedia(item: MediaItem): Promise<string | null> {
       width: video && videoOk ? video.displayWidth : 0,
       height: video && videoOk ? video.displayHeight : 0,
       fps: measuredFps,
-      videoCodec: video?.codec ?? '',
+      videoCodec: video ? (video.codec ?? 'unknown') : '',
       audioCodec: audio?.codec ?? '',
       sampleRate: audio?.sampleRate ?? 0,
       channels: audio?.numberOfChannels ?? 0

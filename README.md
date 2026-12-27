@@ -11,7 +11,7 @@
   <img alt="MIT license" src="https://img.shields.io/badge/license-MIT-3fb950">
   <img alt="Windows, macOS, Linux" src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-0078d4">
   <img alt="GPU Intel, NVIDIA, AMD" src="https://img.shields.io/badge/GPU-Intel%20%7C%20NVIDIA%20%7C%20AMD-555">
-  <img alt="Version 0.9.7 alpha" src="https://img.shields.io/badge/version-0.9.7%20alpha-f28c28">
+  <img alt="Version 0.9.8 alpha" src="https://img.shields.io/badge/version-0.9.8%20alpha-f28c28">
 </p>
 
 <p align="center">
@@ -115,6 +115,7 @@
 - **Debian, Ubuntu and derivatives**: download `Boar-x.y.z-amd64.deb` and install it with `sudo apt install ./Boar-x.y.z-amd64.deb`.
 - **Fedora and derivatives**: download `Boar-x.y.z-x86_64.rpm` and install it with `sudo dnf install ./Boar-x.y.z-x86_64.rpm`.
 - **Any distribution**: download `Boar-x.y.z-x86_64.AppImage`, make it executable (`chmod +x`) and run it. On Ubuntu 24.04 and later a system restriction can stop AppImages of this kind from starting: use the .deb there.
+- **H.265 (HEVC) files with an NVIDIA card** need a small driver, `libva-nvidia-driver` (`nvidia-vaapi-driver` on Debian and Ubuntu): Boar offers to install it the first time you import one.
 
 ### Updates
 

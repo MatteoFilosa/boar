@@ -152,6 +152,9 @@ contextBridge.exposeInMainWorld('boar', {
   cancelUpdate: (): Promise<void> => ipcRenderer.invoke('update:cancel'),
   installUpdate: (now: boolean): Promise<void> => ipcRenderer.invoke('update:install', now),
   openUpdatePage: (): Promise<void> => ipcRenderer.invoke('update:page'),
+  videoDriver: (): Promise<unknown> => ipcRenderer.invoke('driver:check'),
+  installVideoDriver: (): Promise<boolean> => ipcRenderer.invoke('driver:install'),
+  restart: (): Promise<void> => ipcRenderer.invoke('app:restart'),
   onUpdateProgress(callback: (progress: number) => void): () => void {
     const listener = (_event: unknown, progress: number): void => callback(progress)
     ipcRenderer.on('update:progress', listener)
