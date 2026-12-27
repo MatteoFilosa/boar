@@ -2,7 +2,7 @@
 # Tries the rpm in dist/ on a clean Fedora: dnf installs it with only what the
 # package asks for, Boar starts and passes the smoke test, and removing it
 # leaves nothing behind. Runs as root in a container, with docker or podman:
-#   podman run --rm -v "$PWD:/boar:ro" fedora:latest bash /boar/scripts/test-rpm.sh
+#   podman run --rm --shm-size=1g -v "$PWD:/boar:ro" fedora:latest bash /boar/scripts/test-rpm.sh
 set -Eeuo pipefail
 
 app=/opt/Boar
