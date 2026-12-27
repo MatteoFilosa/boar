@@ -115,6 +115,7 @@
 - **Debian, Ubuntu e derivate**: scarica `Boar-x.y.z-amd64.deb` e installalo con `sudo apt install ./Boar-x.y.z-amd64.deb`.
 - **Fedora e derivate**: scarica `Boar-x.y.z-x86_64.rpm` e installalo con `sudo dnf install ./Boar-x.y.z-x86_64.rpm`.
 - **Qualsiasi distribuzione**: scarica `Boar-x.y.z-x86_64.AppImage`, rendilo eseguibile (`chmod +x`) e avvialo. Su Ubuntu 24.04 e successivi una restrizione di sistema può impedire l'avvio di AppImage di questo tipo: lì usa il .deb.
+- **I file H.265 (HEVC) con una scheda NVIDIA** richiedono un piccolo driver, `libva-nvidia-driver` (`nvidia-vaapi-driver` su Debian e Ubuntu): Boar propone di installarlo la prima volta che ne importi uno.
 
 ### Aggiornamenti
 

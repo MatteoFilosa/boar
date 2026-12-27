@@ -183,6 +183,12 @@ export interface BoarBridge {
   installUpdate(now: boolean): Promise<void>
   openUpdatePage(): Promise<void>
   onUpdateProgress(callback: (progress: number) => void): () => void
+  /** What an NVIDIA card lacks to decode H.265 on Linux; null when nothing, or on other systems. */
+  videoDriver(): Promise<VideoDriver | null>
+  /** Installs it with the system's package manager; false when the user closes the password window. */
+  installVideoDriver(): Promise<boolean>
+  /** Closes Boar (unsaved changes are asked about) and starts it again. */
+  restart(): Promise<void>
 }
 
 /** Keep in sync with src/main/mediaFinder.ts and src/main/portable.ts. */
@@ -242,6 +248,12 @@ export interface SystemInfo {
   chrome: string
   /** Installed app (false: running from the sources). */
   packaged: boolean
+}
+
+/** Keep in sync with src/main/videoDriver.ts. */
+export interface VideoDriver {
+  state: 'missing' | 'restart'
+  command: string | null
 }
 
 /** Keep in sync with src/main/updates.ts. */
